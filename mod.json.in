@@ -1,7 +1,7 @@
 {
   "id": "com.seu_nome.armadura_espiritual",
   "name": "Armadura Espiritual de Almas",
-  "version": "@PROJECT_VERSION@",
+  "version": "1.0.0",
   "author": "Seu Nome",
-  "description": "Invoca um guerreiro alado colossal (Susanoo) com habilidades da Zelda Sombria, Espada Fantasma, Aeralfos e Poes."
+  "description": "Transformacao gigante estilo Susanoo com voo livre e estilos de combate."
 }

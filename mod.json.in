@@ -1,7 +1,7 @@
 {
-  "id": "com.example.my_mod",
-  "name": "My Mod",
+  "id": "com.seu_nome.armadura_espiritual",
+  "name": "Armadura Espiritual de Almas",
   "version": "@PROJECT_VERSION@",
-  "author": "You",
-  "description": "An example Dusklight mod"
+  "author": "Seu Nome",
+  "description": "Invoca um guerreiro alado colossal (Susanoo) com habilidades da Zelda Sombria, Espada Fantasma, Aeralfos e Poes."
 }

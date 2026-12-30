@@ -128,9 +128,9 @@ static void InitSusanooResources() {
     // 1. Entrega os itens novos no inventário primeiro com ícone visível (Hawkeye 0x3E)
     if (!dComIfGs_isItemFirstBit(ITEM_SUSANOO_SOUL)) {
         dComIfGs_onItemFirstBit(ITEM_SUSANOO_SOUL);
-        dItem_data::setItemResource(ITEM_SUSANOO_SOUL, dItem_data::getItemResource(0x3E));
-        dItem_data::setItemResource(ITEM_STYLE_PZ, dItem_data::getItemResource(0x3E));
-        dItem_data::setItemResource(ITEM_STYLE_DS, dItem_data::getItemResource(0x3E));
+        dItem_data::item_resource[ITEM_SUSANOO_SOUL] = dItem_data::item_resource[0x3E];
+        dItem_data::item_resource[ITEM_STYLE_PZ]     = dItem_data::item_resource[0x3E];
+        dItem_data::item_resource[ITEM_STYLE_DS]     = dItem_data::item_resource[0x3E];
         dComIfGs_setItem(SLOT_21, ITEM_SUSANOO_SOUL);
     }
 

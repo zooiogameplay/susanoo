@@ -1,30 +1,26 @@
-cmake_minimum_required(VERSION 3.25)
-project(susanoo CXX)
-
+cmake_minimum_required(VERSION 3.26)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(DUSKLIGHT_VERSION "v2.0.4")
-string(CONCAT DUSKLIGHT_GIT_URL "https://github.com" "/encounter/dusklight.git")
+if (NOT DEFINED CMAKE_BUILD_TYPE AND NOT DEFINED ENV{CMAKE_BUILD_TYPE})
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type")
+endif ()
 
-include(FetchContent)
-FetchContent_Declare(
-    dusklight
-    GIT_REPOSITORY ${DUSKLIGHT_GIT_URL}
-    GIT_TAG ${DUSKLIGHT_VERSION}
-    SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dusklight"
-)
-FetchContent_MakeAvailable(dusklight)
+project(susanoo VERSION 1.0.0 LANGUAGES CXX)
 
-add_mod(my_mod
-    SOURCES
-        src/mod.cpp
-    FEATURES
-        game
-    MOD_JSON
-        "${CMAKE_CURRENT_SOURCE_DIR}/mod.json"
-    RES_DIR
-        "${CMAKE_CURRENT_SOURCE_DIR}/res"
-    OUTPUT_NAME
-        "susanoo.dusk"
+if (NOT DUSKLIGHT_VERSION)
+    set(DUSKLIGHT_VERSION v2.0.2)
+endif ()
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDusklight.cmake)
+add_subdirectory(${DUSKLIGHT_DIR}/sdk dusklight-sdk EXCLUDE_FROM_ALL)
+
+configure_file(mod.json.in ${CMAKE_CURRENT_BINARY_DIR}/mod.json @ONLY NEWLINE_STYLE LF)
+
+add_mod(susanoo
+    FEATURES game fmt imgui
+    SOURCES src/mod.cpp
+    MOD_JSON ${CMAKE_CURRENT_BINARY_DIR}/mod.json
+    RES_DIR res
 )

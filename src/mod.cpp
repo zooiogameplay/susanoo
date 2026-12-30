@@ -6,14 +6,10 @@
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_cc_d.h"
-#include "d/d_item.h"
-#include "d/d_item_data.h"
 #include "d/d_camera.h"
-#include "d/d_attention.h"
 #include "f_op/f_op_actor_mng.h"
 #include "m_Do/m_Do_controller_pad.h"
 #include "m_Do/m_Do_ext.h"
-#include "m_Do/m_Do_dvd_thread.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
@@ -83,7 +79,7 @@ static dCcD_Sph g_boneHitboxes[5];
 static bool g_hitboxActive = false;
 
 // ==========================================
-// CARREGAMENTO NA HEAP OFICIAL DO JOGO (32-BYTE ALIGNED)
+// CARREGAMENTO NA HEAP OFICIAL DO JOGO
 // ==========================================
 static void* ReadFileToGameHeap(const char* filepath) {
     std::FILE* f = std::fopen(filepath, "rb");
@@ -178,11 +174,11 @@ static void InitSusanooResources() {
 
     mDoExt_setCurrentHeap(oldHeap);
     g_resourcesLoaded = true;
-    mods::log::info("Susanoo carregado na GameHeap! Use L + D-Pad Cima para ativar.");
+    mods::log::info("Susanoo carregado! Aperte R3 (clique no analogico direito) para ativar/desativar.");
 }
 
 // ==========================================
-// ATIVAÇÃO / DESATIVAÇÃO
+// ATIVAÇÃO / DESATIVAÇÃO EXCLUSIVA NO R3
 // ==========================================
 static void ToggleTransformation(daAlink_c* link, bool enable) {
     if (g_isTransformed == enable) return;
@@ -196,10 +192,10 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     g_firstDrawLogged = false;
 
     if (g_isTransformed) {
-        mods::log::info("Step A: Susanoo ATIVADO!");
+        mods::log::info("Step A: Susanoo ATIVADO via R3!");
     } else {
         link->gravity = -3.4f;
-        mods::log::info("Susanoo DESATIVADO!");
+        mods::log::info("Susanoo DESATIVADO via R3!");
     }
 }
 
@@ -207,16 +203,18 @@ static void CheckTransformationShortcuts(daAlink_c* link) {
     u32 trig = mDoCPd_c::getTrig(PAD_1);
     u32 hold = mDoCPd_c::getHold(PAD_1);
 
-    if (hold & PAD_TRIGGER_L) {
-        if (trig & PAD_BUTTON_UP) {
-            ToggleTransformation(link, !g_isTransformed);
-            return;
-        }
-        if (g_isTransformed && (trig & PAD_BUTTON_LEFT)) {
-            g_currentStyle = (g_currentStyle == STYLE_PUPPET_ZELDA) ? STYLE_DEATH_SWORD : STYLE_PUPPET_ZELDA;
-            mods::log::info("Estilo alternado!");
-            return;
-        }
+    // Ativacao e desativacao somente no R3 (clique do analogico direito)
+    bool r3Pressed = (trig & 0x0040) || (trig & 0x0800) || (trig & 0x2000);
+    if (r3Pressed) {
+        ToggleTransformation(link, !g_isTransformed);
+        return;
+    }
+
+    // R + D-Pad Esquerda troca entre Puppet Zelda e Death Sword enquanto transformado
+    if (g_isTransformed && (hold & PAD_TRIGGER_R) && (trig & PAD_BUTTON_LEFT)) {
+        g_currentStyle = (g_currentStyle == STYLE_PUPPET_ZELDA) ? STYLE_DEATH_SWORD : STYLE_PUPPET_ZELDA;
+        mods::log::info("Estilo alternado!");
+        return;
     }
 }
 
@@ -304,7 +302,7 @@ static void UpdateFlightAndControls(daAlink_c* link) {
             g_parnoarBck.play();
         }
 
-        if (!(hold & PAD_TRIGGER_L) && (hold & PAD_BUTTON_LEFT)) {
+        if (!(hold & PAD_TRIGGER_R) && (hold & PAD_BUTTON_LEFT)) {
             link->speed.y = 30.0f;
         } else if (hold & PAD_BUTTON_DOWN) {
             link->speed.y = -30.0f;
@@ -312,8 +310,8 @@ static void UpdateFlightAndControls(daAlink_c* link) {
             link->speed.y = 0.0f;
         }
 
-        float stickX = mDoCPd_c::getStickX(PAD_1);
-        float stickY = mDoCPd_c::getStickY(PAD_1);
+float stickX = mDoCPd_c::getStickX(PAD_1);
+float stickY = mDoCPd_c::getStickY(PAD_1);
 float stickMag = mDoCPd_c::getStickValue(PAD_1);
 if (stickMag > 0.1f) {
 s16 camAngleY = fopCamM_GetAngleY(dComIfGp_getCamera(0));
@@ -413,13 +411,6 @@ ToggleTransformation(link, false);
 }
 }
 g_lastDamageTimer = link->mDamageTimer;
-if (dAttention_c* attn = dComIfGp_getAttention()) {
-for (int i = 0; i < 8; i++) {
-auto& tbl = attn->getDistTable(i);
-tbl.mDistMax = 12000.0f;
-tbl.mDistMaxRelease = 14000.0f;
-}
-}
 UpdateFlightAndControls(link);
 } else {
 g_lastDamageTimer = 0;
@@ -429,6 +420,7 @@ UpdateSusanooModelAndHitboxes(link);
 static void on_link_draw_post(ModContext*, void*, void*, void*) {
 if (g_currentAlpha > 0.01f) {
 if (!g_firstDrawLogged) mods::log::info("Step C: Desenhando Susanoo na tela...");
+dComIfGd_setList();
 DrawGhostModel(g_susanooModel);
 DrawGhostModel(g_swordModel);
 if (!g_firstDrawLogged) {

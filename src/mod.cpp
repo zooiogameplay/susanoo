@@ -18,6 +18,7 @@
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
+#include <cstdio>
 #include <cstring>
 
 DEFINE_MOD();
@@ -89,13 +90,23 @@ static constexpr u8 ITEM_STYLE_DS     = 0x24;
 // ==========================================
 // CARREGAMENTO DE RECURSOS DA PASTA RES/
 // ==========================================
-static void* LoadModFileToRam(const char* path) {
-    mDoDvdThd_toMainRam_c* dvdCmd = mDoDvdThd_toMainRam_c::create(path, 0, nullptr);
-    if (!dvdCmd) return nullptr;
-    while (!dvdCmd->sync()) {}
-    void* ptr = dvdCmd->getMemAddress();
-    delete dvdCmd;
-    return ptr;
+static void* LoadModFileToRam(const char* filename) {
+    const char* prefixes[] = { "", "/", "res/", "/res/" };
+    char fullPath[128];
+
+    for (const char* prefix : prefixes) {
+        std::snprintf(fullPath, sizeof(fullPath), "%s%s", prefix, filename);
+        mDoDvdThd_toMainRam_c* dvdCmd = mDoDvdThd_toMainRam_c::create(fullPath, 0, nullptr);
+        if (dvdCmd) {
+            while (!dvdCmd->sync()) {}
+            void* ptr = dvdCmd->getMemAddress();
+            delete dvdCmd;
+            if (ptr != nullptr) {
+                return ptr;
+            }
+        }
+    }
+    return nullptr;
 }
 
 static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
@@ -114,12 +125,22 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
 static void InitSusanooResources() {
     if (g_resourcesLoaded) return;
 
-    void* bmdData = LoadModFileToRam("res/susanoo.bmd");
-    void* bckData = LoadModFileToRam("res/parnoar.bck");
-    void* swdData = LoadModFileToRam("res/Greatsword (original).dusk");
+    // 1. Entrega os itens novos no inventário primeiro com ícone visível (Hawkeye 0x3E)
+    if (!dComIfGs_isItemFirstBit(ITEM_SUSANOO_SOUL)) {
+        dComIfGs_onItemFirstBit(ITEM_SUSANOO_SOUL);
+        dItem_data::setItemResource(ITEM_SUSANOO_SOUL, dItem_data::getItemResource(0x3E));
+        dItem_data::setItemResource(ITEM_STYLE_PZ, dItem_data::getItemResource(0x3E));
+        dItem_data::setItemResource(ITEM_STYLE_DS, dItem_data::getItemResource(0x3E));
+        dComIfGs_setItem(SLOT_21, ITEM_SUSANOO_SOUL);
+    }
+
+    // 2. Carrega susanoo.bmd, parnoar.bck e al_swm.bmd da pasta res/
+    void* bmdData = LoadModFileToRam("susanoo.bmd");
+    void* bckData = LoadModFileToRam("parnoar.bck");
+    void* swdData = LoadModFileToRam("al_swm.bmd");
 
     if (!bmdData) {
-        mods::log::error("Falha ao carregar res/susanoo.bmd");
+        mods::log::error("Falha ao carregar susanoo.bmd - verifique se esta na pasta res/");
         g_resourcesLoaded = true;
         return;
     }
@@ -146,11 +167,8 @@ static void InitSusanooResources() {
         if (swordData) {
             g_swordModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
         }
-    }
-
-    if (!dComIfGs_isItemFirstBit(ITEM_SUSANOO_SOUL)) {
-        dComIfGs_onItemFirstBit(ITEM_SUSANOO_SOUL);
-        dComIfGs_setItem(SLOT_21, ITEM_SUSANOO_SOUL);
+    } else {
+        mods::log::warn("al_swm.bmd nao encontrado na pasta res/");
     }
 
     g_resourcesLoaded = true;
@@ -261,35 +279,31 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
     for (int side = -1; side <= 1; side += 2) {
         csXyz angle = link->shape_angle;
         angle.y += (s16)(side * 0x0700);
-        fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
-    }
+fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
 }
-
+}
 // ==========================================
 // VOO LIVRE (A POR 0.75s), ALTITUDE NO D-PAD E COR
 // ==========================================
 static void UpdateFlightAndControls(daAlink_c* link) {
-    if (mDoCPd_c::getTrig(PAD_1) & PAD_BUTTON_RIGHT) {
-        g_colorIndex = (g_colorIndex + 1) % 6;
-        mDoAud_seStart(0x00000002, nullptr, 0, 0);
-    }
-
-    if (mDoCPd_c::getHoldA(PAD_1)) {
-        g_aHoldFrames++;
-        if (g_aHoldFrames == 23 && !g_isFlying) {
-            g_isFlying = true;
-            link->speed.y = 48.0f;
-            mDoAud_seStart(0x00030120, &link->current.pos, 0, 0);
-        }
-    } else {
-        g_aHoldFrames = 0;
-    }
-
-    if (g_isFlying) {
-        link->gravity = 0.0f;
-        g_parnoarBck.play();
-
-        u32 padHold = mDoCPd_c::getHold(PAD_1);
+if (mDoCPd_c::getTrig(PAD_1) & PAD_BUTTON_RIGHT) {
+g_colorIndex = (g_colorIndex + 1) % 6;
+mDoAud_seStart(0x00000002, nullptr, 0, 0);
+}
+if (mDoCPd_c::getHoldA(PAD_1)) {
+g_aHoldFrames++;
+if (g_aHoldFrames == 23 && !g_isFlying) {
+g_isFlying = true;
+link->speed.y = 48.0f;
+mDoAud_seStart(0x00030120, &link->current.pos, 0, 0);
+}
+} else {
+g_aHoldFrames = 0;
+}
+if (g_isFlying) {
+link->gravity = 0.0f;
+g_parnoarBck.play();
+u32 padHold = mDoCPd_c::getHold(PAD_1);
 if (padHold & PAD_BUTTON_LEFT) {
 link->speed.y = 30.0f;
 } else if (padHold & PAD_BUTTON_DOWN) {
@@ -432,8 +446,8 @@ DrawGhostModel(g_swordModel);
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    mods::hook::add_post<LinkExecute>(on_link_execute_post);
-    mods::hook::add_post<LinkDraw>(on_link_draw_post);
+mods::hook::add_post(on_link_execute_post);
+mods::hook::add_post(on_link_draw_post);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;
 }

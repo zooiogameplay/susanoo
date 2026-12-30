@@ -5,11 +5,12 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(DUSKLIGHT_VERSION "v2.0.4")
+set(DUSKLIGHT_REPO "encounter/dusklight.git")
 
 include(FetchContent)
 FetchContent_Declare(
     dusklight
-    GIT_REPOSITORY "https://github.com"
+    GIT_REPOSITORY "https://github.com{DUSKLIGHT_REPO}"
     GIT_TAG ${DUSKLIGHT_VERSION}
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dusklight"
 )

@@ -210,7 +210,8 @@ static void InitSusanooResources(daAlink_c* link) {
         g_boneHitboxes[i].SetAtType(AT_TYPE_NORMAL_SWORD);
         g_boneHitboxes[i].SetAtAtp(4);
         g_boneHitboxes[i].SetAtSpl(dCcG_At_Spl_UNK_0);
-        g_boneHitboxes[i].SetAtSe(dCcG_SE_STONE);
+        g_boneHitboxes[i].SetAtSe(0);
+
     }
     g_hitboxesInitialized = true;
 

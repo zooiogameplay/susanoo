@@ -457,7 +457,7 @@ UpdateSusanooModelAndHitboxes(link);
 }
 static void on_link_draw_post(ModContext*, void*, void*, void*) {
 if (g_currentAlpha > 0.01f) {
-dComIfGd_setListMaskOff();
+dComIfGd_setListXlu();
 DrawGhostModel(g_susanooModel);
 DrawGhostModel(g_swordModel);
 dComIfGd_setList();

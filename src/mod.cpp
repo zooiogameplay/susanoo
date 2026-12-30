@@ -1,3 +1,7 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <xinput.h>
+
 #include "mods/service.hpp"
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
@@ -47,6 +51,7 @@ static int g_lastDamageTimer = 0;
 static int g_aHoldFrames = 0;
 static int g_bHoldFrames = 0;
 static bool g_bActionFired = false;
+static bool g_r3WasDown = false;
 
 static int g_colorIndex = 0;
 static const float g_colorPresets[6][3] = {
@@ -75,8 +80,22 @@ static int g_jntHandR = -1;
 static int g_jntWeaponL = -1;
 static int g_jntBackbone2 = -1;
 
+// Hitboxes nos ossos devidamente inicializadas com Status
+static dCcD_Stts g_hitboxStts;
 static dCcD_Sph g_boneHitboxes[5];
+static bool g_hitboxesInitialized = false;
 static bool g_hitboxActive = false;
+
+// ==========================================
+// DETECÇÃO NATIVA DO CLIQUE R3 (ANALÓGICO DIREITO)
+// ==========================================
+static bool IsR3Triggered() {
+    // 0x2000 = VK_GAMEPAD_RIGHT_THUMBSTICK_BUTTON no Windows (XInput / Xbox / PS4 / PS5)
+    bool r3Now = (GetAsyncKeyState(0x2000) & 0x8000) != 0;
+    bool triggered = (r3Now && !g_r3WasDown);
+    g_r3WasDown = r3Now;
+    return triggered;
+}
 
 // ==========================================
 // CARREGAMENTO NA HEAP OFICIAL DO JOGO
@@ -127,13 +146,13 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
     for (u16 i = 0; i < jointCount; i++) {
         const char* name = nameTab->getName(i);
         if (name && std::strcmp(name, jointName) == 0) {
-            return (int)i;
+            return static_cast<int>(i);
         }
     }
     return -1;
 }
 
-static void InitSusanooResources() {
+static void InitSusanooResources(daAlink_c* link) {
     if (g_resourcesLoaded) return;
 
     void* bmdData = LoadModFileToRam("susanoo.bmd");
@@ -148,9 +167,17 @@ static void InitSusanooResources() {
 
     JKRHeap* oldHeap = mDoExt_setCurrentHeap(mDoExt_getGameHeap());
 
-    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x00000000);
+    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x11000084);
+    if (!modelData) {
+        modelData = J3DModelLoaderDataBase::load(bmdData, 0x00000000);
+    }
+
     if (modelData) {
-        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x00000000, 0x00000000);
+        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x80000, 0x11000084);
+        if (!g_susanooModel) {
+            g_susanooModel = mDoExt_J3DModel__create(modelData, 0x00000000, 0x00000000);
+        }
+
         g_jntHead      = FindJointIndex(modelData, "head");
         g_jntHandL     = FindJointIndex(modelData, "handL");
         g_jntHandR     = FindJointIndex(modelData, "handR");
@@ -158,7 +185,7 @@ static void InitSusanooResources() {
         g_jntBackbone2 = FindJointIndex(modelData, "backbone2");
 
         if (bckData) {
-            J3DAnmTransform* anmTrans = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(bckData);
+            J3DAnmTransform* anmTrans = static_cast<J3DAnmTransform*>(J3DAnmLoaderDataBase::load(bckData));
             if (anmTrans) {
                 g_bckLoaded = g_parnoarBck.init(anmTrans, TRUE, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
             }
@@ -166,15 +193,32 @@ static void InitSusanooResources() {
     }
 
     if (swdData) {
-        J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x00000000);
+        J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x11000084);
+        if (!swordData) {
+            swordData = J3DModelLoaderDataBase::load(swdData, 0x00000000);
+        }
         if (swordData) {
-            g_swordModel = mDoExt_J3DModel__create(swordData, 0x00000000, 0x00000000);
+            g_swordModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
+            if (!g_swordModel) {
+                g_swordModel = mDoExt_J3DModel__create(swordData, 0x00000000, 0x00000000);
+            }
         }
     }
 
+    // Inicializa as hitboxes com status valido para nunca crashar ao encostar em inimigos
+    g_hitboxStts.Init(0xFF, 0xFF, link);
+    for (int i = 0; i < 5; i++) {
+        g_boneHitboxes[i].SetStts(&g_hitboxStts);
+        g_boneHitboxes[i].SetAtType(AT_TYPE_NORMAL_SWORD);
+        g_boneHitboxes[i].SetAtAtp(4);
+        g_boneHitboxes[i].SetAtSpl(dCcG_At_Spl_UNK_0);
+        g_boneHitboxes[i].SetAtSe(dCcG_SE_HARD_BODY);
+    }
+    g_hitboxesInitialized = true;
+
     mDoExt_setCurrentHeap(oldHeap);
     g_resourcesLoaded = true;
-    mods::log::info("Susanoo carregado! Aperte R3 (clique no analogico direito) para ativar/desativar.");
+    mods::log::info("Susanoo pronto! Clique no R3 (analogico direito) para ativar ou desativar.");
 }
 
 // ==========================================
@@ -200,21 +244,18 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
 }
 
 static void CheckTransformationShortcuts(daAlink_c* link) {
-    u32 trig = mDoCPd_c::getTrig(PAD_1);
-    u32 hold = mDoCPd_c::getHold(PAD_1);
-
-    // Ativacao e desativacao somente no R3 (clique do analogico direito)
-    bool r3Pressed = (trig & 0x0040) || (trig & 0x0800) || (trig & 0x2000);
-    if (r3Pressed) {
+    // Ativacao e desativacao EXCLUSIVA no R3 (sem conflitar com escudo R ou mira L)
+    if (IsR3Triggered()) {
         ToggleTransformation(link, !g_isTransformed);
         return;
     }
 
     // R + D-Pad Esquerda troca entre Puppet Zelda e Death Sword enquanto transformado
+    u32 trig = mDoCPd_c::getTrig(PAD_1);
+    u32 hold = mDoCPd_c::getHold(PAD_1);
     if (g_isTransformed && (hold & PAD_TRIGGER_R) && (trig & PAD_BUTTON_LEFT)) {
         g_currentStyle = (g_currentStyle == STYLE_PUPPET_ZELDA) ? STYLE_DEATH_SWORD : STYLE_PUPPET_ZELDA;
         mods::log::info("Estilo alternado!");
-        return;
     }
 }
 
@@ -237,7 +278,9 @@ static void CastPuppetZeldaOrb(daAlink_c* link) {
     cXyz spawnPos = link->current.pos;
     if (g_susanooModel && g_jntHandL >= 0) {
         MtxP mtx = g_susanooModel->getAnmMtx(g_jntHandL);
-        spawnPos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
+        if (mtx != nullptr) {
+            spawnPos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
+        }
     }
     fopAcM_create(0x011A, 0x00000001, &spawnPos, fopAcM_GetRoomNo(link), &link->shape_angle, nullptr, -1);
 }
@@ -253,63 +296,57 @@ static void ExecuteDeathSwordDash(daAlink_c* link) {
             float dy = target->current.pos.y - link->current.pos.y;
             float distXZ = link->current.pos.absXZ(target->current.pos);
             if (distXZ > 10.0f) {
-                link->speed.y = (dy / distXZ) * 55.0f;
-            }
-        }
-    }
-    link->mNormalSpeed = 60.0f;
-    g_hitboxActive = true;
+link->speed.y = (dy / distXZ) * 55.0f;
 }
-
+}
+}
+link->mNormalSpeed = 60.0f;
+g_hitboxActive = true;
+}
 static void CastDeathSwordOrbs(daAlink_c* link) {
-    cXyz basePos = link->current.pos;
-    if (g_susanooModel && g_jntWeaponL >= 0) {
-        MtxP mtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
-        basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
-    }
-
-    for (int side = -1; side <= 1; side += 2) {
-        csXyz angle = link->shape_angle;
-        angle.y += (s16)(side * 0x0700);
-        fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
-    }
+cXyz basePos = link->current.pos;
+if (g_susanooModel && g_jntWeaponL >= 0) {
+MtxP mtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
+if (mtx != nullptr) {
+basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
 }
-
+}
+for (int side = -1; side <= 1; side += 2) {
+csXyz angle = link->shape_angle;
+angle.y += static_cast(side * 0x0700);
+fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
+}
+}
 // ==========================================
 // VOO LIVRE E CONTROLES
 // ==========================================
 static void UpdateFlightAndControls(daAlink_c* link) {
-    u32 trig = mDoCPd_c::getTrig(PAD_1);
-    u32 hold = mDoCPd_c::getHold(PAD_1);
-
-    if (trig & PAD_BUTTON_RIGHT) {
-        g_colorIndex = (g_colorIndex + 1) % 6;
-    }
-
-    if (mDoCPd_c::getHoldA(PAD_1)) {
-        g_aHoldFrames++;
-        if (g_aHoldFrames == 23 && !g_isFlying) {
-            g_isFlying = true;
-            link->speed.y = 48.0f;
-        }
-    } else {
-        g_aHoldFrames = 0;
-    }
-
-    if (g_isFlying) {
-        link->gravity = 0.0f;
-        if (g_bckLoaded) {
-            g_parnoarBck.play();
-        }
-
-        if (!(hold & PAD_TRIGGER_R) && (hold & PAD_BUTTON_LEFT)) {
-            link->speed.y = 30.0f;
-        } else if (hold & PAD_BUTTON_DOWN) {
-            link->speed.y = -30.0f;
-        } else {
-            link->speed.y = 0.0f;
-        }
-
+u32 trig = mDoCPd_c::getTrig(PAD_1);
+u32 hold = mDoCPd_c::getHold(PAD_1);
+if (trig & PAD_BUTTON_RIGHT) {
+g_colorIndex = (g_colorIndex + 1) % 6;
+}
+if (mDoCPd_c::getHoldA(PAD_1)) {
+g_aHoldFrames++;
+if (g_aHoldFrames == 23 && !g_isFlying) {
+g_isFlying = true;
+link->speed.y = 48.0f;
+}
+} else {
+g_aHoldFrames = 0;
+}
+if (g_isFlying) {
+link->gravity = 0.0f;
+if (g_bckLoaded) {
+g_parnoarBck.play();
+}
+if (!(hold & PAD_TRIGGER_R) && (hold & PAD_BUTTON_LEFT)) {
+link->speed.y = 30.0f;
+} else if (hold & PAD_BUTTON_DOWN) {
+link->speed.y = -30.0f;
+} else {
+link->speed.y = 0.0f;
+}
 float stickX = mDoCPd_c::getStickX(PAD_1);
 float stickY = mDoCPd_c::getStickY(PAD_1);
 float stickMag = mDoCPd_c::getStickValue(PAD_1);
@@ -369,20 +406,25 @@ g_parnoarBck.entry(g_susanooModel->getModelData());
 }
 g_susanooModel->calc();
 if (g_swordModel && g_jntWeaponL >= 0) {
+MtxP weaponMtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
+if (weaponMtx != nullptr) {
 g_swordModel->setBaseScale(scale);
-g_swordModel->setBaseTRMtx(g_susanooModel->getAnmMtx(g_jntWeaponL));
+g_swordModel->setBaseTRMtx(weaponMtx);
 g_swordModel->calc();
+}
 }
 int boneIndices[5] = { g_jntHead, g_jntHandL, g_jntHandR, g_jntWeaponL, g_jntBackbone2 };
 float boneRadii[5] = { 110.0f, 95.0f, 95.0f, 180.0f, 160.0f };
-if (g_hitboxActive || link->checkCutAction()) {
+if (g_hitboxesInitialized && (g_hitboxActive || link->checkCutAction())) {
 for (int i = 0; i < 5; i++) {
 if (boneIndices[i] >= 0) {
 MtxP mtx = g_susanooModel->getAnmMtx(boneIndices[i]);
+if (mtx != nullptr) {
 cXyz jointWorldPos(mtx[0][3], mtx[1][3], mtx[2][3]);
 g_boneHitboxes[i].SetC(jointWorldPos);
 g_boneHitboxes[i].SetR(boneRadii[i]);
 dComIfG_Ccsp()->Set(&g_boneHitboxes[i]);
+}
 }
 }
 }
@@ -401,7 +443,7 @@ mDoExt_modelUpdateDL(model);
 static void on_link_execute_post(ModContext*, void* args, void*, void*) {
 daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
 if (!link) return;
-InitSusanooResources();
+InitSusanooResources(link);
 CheckTransformationShortcuts(link);
 if (g_isTransformed) {
 if (link->mDamageTimer > 0 && g_lastDamageTimer == 0) {

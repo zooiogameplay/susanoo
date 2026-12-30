@@ -396,9 +396,9 @@ static void DrawGhostModel(J3DModel* model) {
 // ==========================================
 // HOOKS PRINCIPAIS DO JOGO
 // ==========================================
-static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
+static void on_link_execute_post(ModContext*, void* args, void*) {
     daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
-    if (!link) return HOOK_CONTINUE;
+    if (!link) return;
 
     InitSusanooResources();
     CheckCustomInventoryItems(link);
@@ -413,11 +413,13 @@ static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
         g_lastDamageTimer = link->mDamageTimer;
 
         // Estende o alcance da mira Z-Targeting (L) para travar alvos bem distantes no ar
-        for (int i = 0; i < 8; i++) {
-            auto* tbl = dComIfGp_getAttention().getDistTable(i);
-            if (tbl) {
-                tbl->mDistMax = 12000.0f;
-                tbl->mDistMaxRelease = 14000.0f;
+        if (dAttention_c* attn = dComIfGp_getAttention()) {
+            for (int i = 0; i < 8; i++) {
+                auto* tbl = attn->getDistTable(i);
+                if (tbl) {
+                    tbl->mDistMax = 12000.0f;
+                    tbl->mDistMaxRelease = 14000.0f;
+                }
             }
         }
 
@@ -427,15 +429,13 @@ static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
     }
 
     UpdateSusanooModelAndHitboxes(link);
-    return HOOK_CONTINUE;
 }
 
-static HookAction on_link_draw_post(ModContext*, void*, void*, void*) {
+static void on_link_draw_post(ModContext*, void*, void*) {
     if (g_currentAlpha > 0.01f) {
         DrawGhostModel(g_susanooModel);
         DrawGhostModel(g_swordModel);
     }
-    return HOOK_CONTINUE;
 }
 
 // ==========================================

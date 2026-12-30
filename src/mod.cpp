@@ -376,70 +376,85 @@ dComIfG_Ccsp()->Set(&g_boneHitboxes[i]);
 // RENDERIZAÇÃO COM COR CUSTOMIZÁVEL E 60% OPACIDADE
 // ==========================================
 static void DrawGhostModel(J3DModel* model) {
-if (!model || g_currentAlpha <= 0.01f) return;
-J3DModelData* modelData = model->getModelData();
-GXColorS10 tevColor;
-tevColor.r = static_cast(g_colorPresets[g_colorIndex][0] * 255.0f);
-tevColor.g = static_cast(g_colorPresets[g_colorIndex][1] * 255.0f);
-tevColor.b = static_cast(g_colorPresets[g_colorIndex][2] * 255.0f);
-tevColor.a = static_cast(g_currentAlpha * 255.0f);
-for (u16 i = 0; i < modelData->getMaterialNum(); i++) {
-J3DMaterial* mat = modelData->getMaterialNodePointer(i);
-mat->getTevBlock()->setTevColor(0, tevColor);
+    if (!model || g_currentAlpha <= 0.01f) return;
+
+    J3DModelData* modelData = model->getModelData();
+    GXColorS10 tevColor;
+    tevColor.r = (s16)(g_colorPresets[g_colorIndex][0] * 255.0f);
+    tevColor.g = (s16)(g_colorPresets[g_colorIndex][1] * 255.0f);
+    tevColor.b = (s16)(g_colorPresets[g_colorIndex][2] * 255.0f);
+    tevColor.a = (s16)(g_currentAlpha * 255.0f);
+
+    for (u16 i = 0; i < modelData->getMaterialNum(); i++) {
+        J3DMaterial* mat = modelData->getMaterialNodePointer(i);
+        mat->getTevBlock()->setTevColor(0, tevColor);
+    }
+
+    mDoExt_modelUpdateDL(model);
 }
-mDoExt_modelUpdateDL(model);
-}
+
 // ==========================================
 // HOOKS PRINCIPAIS DO JOGO
 // ==========================================
 static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
-daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
-if (!link) return HOOK_CONTINUE;
-InitSusanooResources();
-CheckCustomInventoryItems(link);
-if (g_isTransformed) {
-if (link->mDamageTimer > 0 && g_lastDamageTimer == 0) {
-g_hitCounter++;
-if (g_hitCounter >= 60) {
-ToggleTransformation(link, false);
+    daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
+    if (!link) return HOOK_CONTINUE;
+
+    InitSusanooResources();
+    CheckCustomInventoryItems(link);
+
+    if (g_isTransformed) {
+        if (link->mDamageTimer > 0 && g_lastDamageTimer == 0) {
+            g_hitCounter++;
+            if (g_hitCounter >= 60) {
+                ToggleTransformation(link, false);
+            }
+        }
+        g_lastDamageTimer = link->mDamageTimer;
+
+        // Estende o alcance da mira Z-Targeting (L) para travar alvos bem distantes no ar
+        for (int i = 0; i < 8; i++) {
+            auto* tbl = dComIfGp_getAttention().getDistTable(i);
+            if (tbl) {
+                tbl->mDistMax = 12000.0f;
+                tbl->mDistMaxRelease = 14000.0f;
+            }
+        }
+
+        UpdateFlightAndControls(link);
+    } else {
+        g_lastDamageTimer = 0;
+    }
+
+    UpdateSusanooModelAndHitboxes(link);
+    return HOOK_CONTINUE;
 }
-}
-g_lastDamageTimer = link->mDamageTimer;
-// Estende o alcance da mira Z-Targeting (L) para travar alvos bem distantes no ar
-for (int i = 0; i < 8; i++) {
-if (DistTbl* tbl = dComIfGp_getAttention().getDistTable(i)) {
-tbl->mDistMax = 12000.0f;
-tbl->mDistMaxRelease = 14000.0f;
-}
-}
-UpdateFlightAndControls(link);
-} else {
-g_lastDamageTimer = 0;
-}
-UpdateSusanooModelAndHitboxes(link);
-return HOOK_CONTINUE;
-}
+
 static HookAction on_link_draw_post(ModContext*, void*, void*, void*) {
-if (g_currentAlpha > 0.01f) {
-DrawGhostModel(g_susanooModel);
-DrawGhostModel(g_swordModel);
+    if (g_currentAlpha > 0.01f) {
+        DrawGhostModel(g_susanooModel);
+        DrawGhostModel(g_swordModel);
+    }
+    return HOOK_CONTINUE;
 }
-return HOOK_CONTINUE;
-}
+
 // ==========================================
 // INICIALIZAÇÃO DO MOD
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-mods::hook::add_post(on_link_execute_post);
-mods::hook::add_post(on_link_draw_post);
-mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
-return MOD_OK;
+    mods::hook::add_post<LinkExecute>(on_link_execute_post);
+    mods::hook::add_post<LinkDraw>(on_link_draw_post);
+
+    mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
+    return MOD_OK;
 }
+
 MOD_EXPORT ModResult mod_update(ModError*) {
-return MOD_OK;
+    return MOD_OK;
 }
+
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
-return MOD_OK;
+    return MOD_OK;
 }
 }

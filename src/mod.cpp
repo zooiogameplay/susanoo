@@ -1,7 +1,6 @@
 #include "mods/service.hpp"
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
-#include "mods/svc/imgui.hpp"
 #include "mods/svc/res.hpp"
 
 // Game includes (Twilight Princess / Dusklight SDK v2.0.2)
@@ -17,14 +16,12 @@
 #include "m_Do/m_Do_ext.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
-#include "imgui.h"
 #include <cstring>
 
 DEFINE_MOD();
 
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
-IMPORT_SERVICE(ImGuiService, svc_imgui);
 IMPORT_SERVICE(ResService, svc_res);
 
 // ==========================================
@@ -54,8 +51,17 @@ static int g_aHoldFrames = 0;
 static int g_bHoldFrames = 0;
 static bool g_bActionFired = false;
 
-// Visual: 60% de opacidade (Alpha = 0.60f -> 153/255) e Cor Customizável
-static float g_ghostColor[3] = { 0.25f, 0.65f, 1.0f };
+// Visual: 60% de opacidade (Alpha = 0.60f -> 153/255) e Presets de Cor (D-Pad Direita)
+static int g_colorIndex = 0;
+static const float g_colorPresets[6][3] = {
+    { 0.25f, 0.65f, 1.00f }, // 0: Azul Espectral
+    { 0.65f, 0.20f, 1.00f }, // 1: Roxo Susanoo
+    { 1.00f, 0.80f, 0.15f }, // 2: Dourado
+    { 0.20f, 1.00f, 0.50f }, // 3: Verde Alma
+    { 1.00f, 0.20f, 0.25f }, // 4: Vermelho Carmesim
+    { 0.95f, 0.95f, 1.00f }  // 5: Branco Fantasma
+};
+
 static float g_currentAlpha = 0.0f;
 static constexpr float TARGET_ALPHA = 0.60f;
 static constexpr float SUSANOO_SCALE = 7.0f;
@@ -76,7 +82,7 @@ static int g_jntBackbone2 = -1;
 static dCcD_Sph g_boneHitboxes[5];
 static bool g_hitboxActive = false;
 
-// Item novo no inventário (slot livre reservado sem substituir itens originais)
+// Itens novos no inventário (slots livres sem substituir itens originais)
 static constexpr u8 ITEM_SUSANOO_SOUL = 0x22;
 static constexpr u8 ITEM_STYLE_PZ     = 0x23;
 static constexpr u8 ITEM_STYLE_DS     = 0x24;
@@ -128,7 +134,6 @@ static void InitSusanooResources() {
         }
     }
 
-    // Garante que o item de ativação esteja disponível no inventário sem apagar itens existentes
     if (!dComIfGs_isItemFirstBit(ITEM_SUSANOO_SOUL)) {
         dComIfGs_onItemFirstBit(ITEM_SUSANOO_SOUL);
         dComIfGs_setItem(SLOT_21, ITEM_SUSANOO_SOUL);
@@ -151,19 +156,17 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     g_bHoldFrames = 0;
     g_hitboxActive = false;
 
-    // Efeito sonoro e partículas de teleporte da Midna (Twili Warp)
     mDoAud_seStart(Z2SE_AL_WARP_IN, &link->current.pos, 0, 0);
     cXyz effectScale(SUSANOO_SCALE * 0.5f, SUSANOO_SCALE * 0.5f, SUSANOO_SCALE * 0.5f);
     dComIfGp_particle_set(0x8615, &link->current.pos, &link->shape_angle, &effectScale);
 
-    // Libera ou oculta os itens de troca rápida de estilo no inventário
     if (g_isTransformed) {
         dComIfGs_setItem(SLOT_22, ITEM_STYLE_PZ);
         dComIfGs_setItem(SLOT_23, ITEM_STYLE_DS);
     } else {
         dComIfGs_setItem(SLOT_22, dItemNo_NONE_e);
         dComIfGs_setItem(SLOT_23, dItemNo_NONE_e);
-        link->mGravity = -3.4f; // Restaura gravidade padrão
+        link->mGravity = -3.4f;
     }
 }
 
@@ -178,7 +181,6 @@ static void CastPuppetZeldaTriangle(daAlink_c* link) {
         targetPos.x += cM_ssin(link->shape_angle.y) * 600.0f;
         targetPos.z += cM_scos(link->shape_angle.y) * 600.0f;
     }
-    // Invoca o triângulo mágico no chão na posição do inimigo/frente
     fopAcM_create(0x011A, 0x00000002, &targetPos, fopAcM_GetRoomNo(link), &link->shape_angle, nullptr, -1);
     mDoAud_seStart(Z2SE_EN_PZ_MAGIC_CHARGE, &targetPos, 0, 0);
 }
@@ -189,7 +191,6 @@ static void CastPuppetZeldaOrb(daAlink_c* link) {
         MtxP mtx = g_susanooModel->getAnmMtx(g_jntHandL);
         spawnPos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
     }
-    // Lança esfera de magia à distância da Puppet Zelda
     fopAcM_create(0x011A, 0x00000001, &spawnPos, fopAcM_GetRoomNo(link), &link->shape_angle, nullptr, -1);
 }
 
@@ -200,7 +201,6 @@ static void ExecuteDeathSwordDash(daAlink_c* link) {
         link->shape_angle.y = angleY;
         link->current.angle.y = angleY;
 
-        // Se estiver voando, ajusta também a inclinação vertical em direção ao alvo
         if (g_isFlying) {
             float dy = target->current.pos.y - link->current.pos.y;
             float distXZ = link->current.pos.absXZ(target->current.pos);
@@ -221,7 +221,6 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
         basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
     }
 
-    // Lança as 2 bolas de magia características do Death Sword
     for (int side = -1; side <= 1; side += 2) {
         csXyz angle = link->shape_angle;
         angle.y += side * 0x0700;
@@ -230,15 +229,21 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
 }
 
 // ==========================================
-// VOO LIVRE (A POR 0.75s) E ALTITUDE NO D-PAD
+// VOO LIVRE (A POR 0.75s), ALTITUDE NO D-PAD E COR
 // ==========================================
 static void UpdateFlightAndControls(daAlink_c* link) {
+    // D-Pad Direita troca a cor da armadura em tempo real
+    if (mDoCPd_c::getTrig(PAD_1) & PAD_BUTTON_RIGHT) {
+        g_colorIndex = (g_colorIndex + 1) % 6;
+        mDoAud_seStart(Z2SE_SY_CURSOR_ITEM, nullptr, 0, 0);
+    }
+
     // 1. Segurar A por 0.75 segundos (23 frames) inicia o voo
     if (mDoCPd_c::getHoldA(PAD_1)) {
         g_aHoldFrames++;
         if (g_aHoldFrames == 23 && !g_isFlying) {
             g_isFlying = true;
-            link->speed.y = 48.0f; // Impulso inicial para o ar
+            link->speed.y = 48.0f;
             mDoAud_seStart(Z2SE_EN_DF_WING, &link->current.pos, 0, 0);
         }
     } else {
@@ -247,37 +252,34 @@ static void UpdateFlightAndControls(daAlink_c* link) {
 
     // 2. Comportamento enquanto está voando
     if (g_isFlying) {
-        link->mGravity = 0.0f; // Anula gravidade para flutuar parado no ar
-        g_parnoarBck.play();   // Roda animação parnoar.bck nas asas
+        link->mGravity = 0.0f;
+        g_parnoarBck.play();
 
-        // Controle vertical exclusivo pelo D-Pad Esquerda (Subir) e D-Pad Baixo (Descer)
         u32 padHold = mDoCPd_c::getHold(PAD_1);
         if (padHold & PAD_BUTTON_LEFT) {
-            link->speed.y = 30.0f;  // Sobe
+            link->speed.y = 30.0f;  // Sobe (D-Pad Esquerda)
         } else if (padHold & PAD_BUTTON_DOWN) {
-            link->speed.y = -30.0f; // Desce
+            link->speed.y = -30.0f; // Desce (D-Pad Baixo)
         } else {
-            link->speed.y = 0.0f;   // Flutua parado na altura atual
+            link->speed.y = 0.0f;   // Flutua parado
         }
 
         // Bloqueia D-Pad padrão do jogo (Mapa e Midna) enquanto estiver voando
         mDoCPd_c::getPad(PAD_1)->mButton &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
         mDoCPd_c::getPad(PAD_1)->mTrig   &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
 
-        // Movimentação 360 graus livre no analógico
         float stickX = mDoCPd_c::getStickX(PAD_1);
         float stickY = mDoCPd_c::getStickY(PAD_1);
-float stickMag = mDoCPd_c::getStickValue(PAD_1);
-if (stickMag > 0.1f) {
-s16 camAngleY = dCam_getBody()->mAngle.y;
-s16 moveAngle = camAngleY + cM_atan2s(-stickX, -stickY);
-link->shape_angle.y = moveAngle;
+        float stickMag = mDoCPd_c::getStickValue(PAD_1);
+        if (stickMag > 0.1f) {
+            s16 camAngleY = dCam_getBody()->mAngle.y;
+            s16 moveAngle = camAngleY + cM_atan2s(-stickX, -stickY);
+            link->shape_angle.y = moveAngle;
 link->current.angle.y = moveAngle;
 link->setForwardSpeed(stickMag * 38.0f);
 } else {
 link->setForwardSpeed(0.0f);
 }
-// Se encostar no chão, pousa suavemente
 if (link->mAcch.ChkGroundHit() && link->speed.y <= 0.0f) {
 g_isFlying = false;
 link->mGravity = -3.4f;
@@ -310,32 +312,26 @@ g_bActionFired = false;
 // ==========================================
 static void UpdateSusanooModelAndHitboxes(daAlink_c* link) {
 if (!g_susanooModel) return;
-// Fade-in / Fade-out suave até 60% de opacidade
 float target = g_isTransformed ? TARGET_ALPHA : 0.0f;
 cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
-// Escala 7x do modelo gigante
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
-// Desloca a base do gigante para baixo para que o osso 'head' envolva o Link
-// Altura aproximada da cabeça do Darknut em escala 1x (~185.0f) * 7.0f
+// Posiciona o gigante para que o osso 'head' envolva o Link
 cXyz basePos = link->current.pos;
 basePos.y -= (185.0f * SUSANOO_SCALE) - 90.0f;
 mDoMtx_stack_c::transS(basePos);
 mDoMtx_stack_c::YrotM(link->shape_angle.y);
 g_susanooModel->setBaseTRMtx(mDoMtx_stack_c::get());
-// Copia poses do Link e aplica parnoar.bck nas asas quando voando
 if (g_isFlying) {
 g_parnoarBck.entry(g_susanooModel->getModelData());
 }
 g_susanooModel->calc();
-// Sincroniza a espada gigante (Greatsword) no osso weaponL
 if (g_swordModel && g_jntWeaponL >= 0) {
 g_swordModel->setBaseScale(scale);
 g_swordModel->setBaseTRMtx(g_susanooModel->getAnmMtx(g_jntWeaponL));
 g_swordModel->calc();
 }
-// Atualiza Hitboxes presas diretamente nos 5 ossos especificados
 int boneIndices[5] = { g_jntHead, g_jntHandL, g_jntHandR, g_jntWeaponL, g_jntBackbone2 };
 float boneRadii[5] = { 110.0f, 95.0f, 95.0f, 180.0f, 160.0f };
 if (g_hitboxActive || link->checkCutType()) {
@@ -357,9 +353,9 @@ static void DrawGhostModel(J3DModel* model) {
 if (!model || g_currentAlpha <= 0.01f) return;
 J3DModelData* modelData = model->getModelData();
 GXColorS10 tevColor;
-tevColor.r = static_cast(g_ghostColor[0] * 255.0f);
-tevColor.g = static_cast(g_ghostColor[1] * 255.0f);
-tevColor.b = static_cast(g_ghostColor[2] * 255.0f);
+tevColor.r = static_cast(g_colorPresets[g_colorIndex][0] * 255.0f);
+tevColor.g = static_cast(g_colorPresets[g_colorIndex][1] * 255.0f);
+tevColor.b = static_cast(g_colorPresets[g_colorIndex][2] * 255.0f);
 tevColor.a = static_cast(g_currentAlpha * 255.0f);
 for (u16 i = 0; i < modelData->getMaterialNum(); i++) {
 J3DMaterial* mat = modelData->getMaterialNodePointer(i);
@@ -375,15 +371,13 @@ daAlink_c* link = mods::arg_val<daAlink_c*>(args, 0);
 if (!link) return HOOK_CONTINUE;
 InitSusanooResources();
 if (g_isTransformed) {
-// Contagem por HITS sofridos (não por valor de dano)
 if (link->mDamageTimer > 0 && g_lastDamageTimer == 0) {
 g_hitCounter++;
 if (g_hitCounter >= 60) {
-ToggleTransformation(link, false); // Desativa ao atingir 60 hits
+ToggleTransformation(link, false);
 }
 }
 g_lastDamageTimer = link->mDamageTimer;
-// Afasta a câmera para enquadrar o gigante de 7x
 dCam_getBody()->mDistance = 1450.0f;
 UpdateFlightAndControls(link);
 } else {
@@ -399,7 +393,6 @@ DrawGhostModel(g_swordModel);
 }
 return HOOK_CONTINUE;
 }
-// Intercepta o uso dos novos itens do inventário (Ativar/Desativar e Troca de Estilo)
 static HookAction on_check_item_set_pre(ModContext*, void* args, void*, void*) {
 daAlink_c* link = mods::arg_val<daAlink_c*>(args, 0);
 u8 itemNo = mods::arg_val(args, 1);
@@ -417,42 +410,14 @@ return HOOK_SKIP;
 }
 return HOOK_CONTINUE;
 }
-// Aumenta drasticamente o alcance da mira Z-Targeting (L) enquanto transformado
 static HookAction on_attention_run_pre(ModContext*, void* args, void*, void*) {
 if (g_isTransformed) {
 dAttention_c* attn = mods::arg_val<dAttention_c*>(args, 0);
 if (attn) {
-attn->mMaxDist = 12000.0f; // Alcance estendido para mirar de longe no ar
+attn->mMaxDist = 12000.0f;
 }
 }
 return HOOK_CONTINUE;
-}
-// ==========================================
-// ABA NO MENU DO DUSKLIGHT (BOTÃO SELECT)
-// ==========================================
-static void on_imgui_render() {
-if (ImGui::BeginTabItem("Armadura Espiritual")) {
-ImGui::Text("Estado: %s", g_isTransformed ? "ATIVA (Susanoo 7x)" : "Desativada");
-ImGui::Text("Hits Sofridos: %d / 60", g_hitCounter);
-ImGui::Text("Modo de Voo: %s", g_isFlying ? "VOANDO (D-Pad Esq/Baixo)" : "No Chao (Segure A 0.75s)");
-ImGui::Separator();
-ImGui::ColorEdit3("Cor da Armadura (RGB)", g_ghostColor);
-ImGui::Text("Opacidade Fixa: 60%%");
-ImGui::Separator();
-ImGui::Text("Estilo de Combate Ativo:");
-if (ImGui::RadioButton("Puppet Zelda (B: Triangulo | Segurar 1s: Magia)", g_currentStyle == STYLE_PUPPET_ZELDA)) {
-g_currentStyle = STYLE_PUPPET_ZELDA;
-}
-if (ImGui::RadioButton("Death Sword (B: Investida | Segurar 0.5s: 2 Orbes)", g_currentStyle == STYLE_DEATH_SWORD)) {
-g_currentStyle = STYLE_DEATH_SWORD;
-}
-if (ImGui::Button(g_isTransformed ? "Desativar Susanoo" : "Invocar Susanoo")) {
-if (daAlink_c* link = dComIfGp_getLinkPlayer()) {
-ToggleTransformation(link, !g_isTransformed);
-}
-}
-ImGui::EndTabItem();
-}
 }
 // ==========================================
 // INICIALIZAÇÃO DO MOD
@@ -463,7 +428,6 @@ mods::hook::add_post(on_link_execute_post);
 mods::hook::add_post(on_link_draw_post);
 mods::hook::add_pre(on_check_item_set_pre);
 mods::hook::add_pre(on_attention_run_pre);
-mods::imgui::register_tab(on_imgui_render);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;
 }

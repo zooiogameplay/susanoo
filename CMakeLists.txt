@@ -9,17 +9,20 @@ endif ()
 
 project(susanoo VERSION 1.0.0 LANGUAGES CXX)
 
-if (NOT DUSKLIGHT_VERSION)
-    set(DUSKLIGHT_VERSION v2.0.2)
-endif ()
+include(FetchContent)
 
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDusklight.cmake)
-add_subdirectory(${DUSKLIGHT_DIR}/sdk dusklight-sdk EXCLUDE_FROM_ALL)
+FetchContent_Declare(
+    dusklight
+    GIT_REPOSITORY https://github.com
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(dusklight)
 
 configure_file(mod.json.in ${CMAKE_CURRENT_BINARY_DIR}/mod.json @ONLY NEWLINE_STYLE LF)
 
 add_mod(susanoo
-    FEATURES game fmt imgui
+    FEATURES game fmt
     SOURCES src/mod.cpp
     MOD_JSON ${CMAKE_CURRENT_BINARY_DIR}/mod.json
     RES_DIR res

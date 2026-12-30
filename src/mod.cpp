@@ -26,12 +26,11 @@ IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
 
 // ==========================================
-// HOOKS DO JOGO (Ponteiros de Função Reais)
+// HOOKS DO JOGO (Membros Reais Confirmados)
 // ==========================================
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
-DEFINE_HOOK(&daAlink_c::checkItemSet, CheckItemSet);
-DEFINE_HOOK(&dAttention_c::run, AttentionRun);
+DEFINE_HOOK(&dAttention_c::Run, AttentionRun);
 
 // ==========================================
 // ESTADOS E CONFIGURAÇÕES DO SUSANOO
@@ -172,7 +171,7 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     g_bHoldFrames = 0;
     g_hitboxActive = false;
 
-    mDoAud_seStart(Z2SE_AL_WARP_IN, &link->current.pos, 0, 0);
+    mDoAud_seStart(0x00010075, &link->current.pos, 0, 0); // Som de teleporte Twili
     cXyz effectScale(SUSANOO_SCALE * 0.5f, SUSANOO_SCALE * 0.5f, SUSANOO_SCALE * 0.5f);
     dComIfGp_particle_set(0x8615, &link->current.pos, &link->shape_angle, &effectScale);
 
@@ -183,6 +182,28 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
         dComIfGs_setItem(SLOT_22, dItemNo_NONE_e);
         dComIfGs_setItem(SLOT_23, dItemNo_NONE_e);
         link->gravity = -3.4f;
+    }
+}
+
+// Verifica uso dos itens novos equipados em X, Y ou Z
+static void CheckCustomInventoryItems(daAlink_c* link) {
+    u32 trig = mDoCPd_c::getTrig(PAD_1);
+    int equipIdx = -1;
+
+    if (trig & PAD_BUTTON_X) equipIdx = 0;
+    else if (trig & PAD_BUTTON_Y) equipIdx = 1;
+
+    if (equipIdx < 0) return;
+
+    u8 equippedItem = dComIfGs_getSelectItemIndex(equipIdx);
+    if (equippedItem == ITEM_SUSANOO_SOUL) {
+        ToggleTransformation(link, !g_isTransformed);
+    } else if (equippedItem == ITEM_STYLE_PZ && g_isTransformed) {
+        g_currentStyle = STYLE_PUPPET_ZELDA;
+        mDoAud_seStart(0x00000003, nullptr, 0, 0);
+    } else if (equippedItem == ITEM_STYLE_DS && g_isTransformed) {
+        g_currentStyle = STYLE_DEATH_SWORD;
+        mDoAud_seStart(0x00000003, nullptr, 0, 0);
     }
 }
 
@@ -199,7 +220,7 @@ static void CastPuppetZeldaTriangle(daAlink_c* link) {
         targetPos.z += cM_scos(link->shape_angle.y) * 600.0f;
     }
     fopAcM_create(0x011A, 0x00000002, &targetPos, fopAcM_GetRoomNo(link), &link->shape_angle, nullptr, -1);
-    mDoAud_seStart(Z2SE_EN_PZ_MAGIC_CHARGE, &targetPos, 0, 0);
+    mDoAud_seStart(0x00030250, &targetPos, 0, 0);
 }
 
 static void CastPuppetZeldaOrb(daAlink_c* link) {
@@ -228,7 +249,7 @@ static void ExecuteDeathSwordDash(daAlink_c* link) {
     }
     link->mNormalSpeed = 60.0f;
     g_hitboxActive = true;
-    mDoAud_seStart(Z2SE_EN_MD_DASH, &link->current.pos, 0, 0);
+    mDoAud_seStart(0x00030180, &link->current.pos, 0, 0);
 }
 
 static void CastDeathSwordOrbs(daAlink_c* link) {
@@ -252,7 +273,7 @@ static void UpdateFlightAndControls(daAlink_c* link) {
     // D-Pad Direita troca a cor da armadura em tempo real
     if (mDoCPd_c::getTrig(PAD_1) & PAD_BUTTON_RIGHT) {
         g_colorIndex = (g_colorIndex + 1) % 6;
-        mDoAud_seStart(Z2SE_SY_CURSOR_ITEM, nullptr, 0, 0);
+        mDoAud_seStart(0x00000002, nullptr, 0, 0);
     }
 
     // 1. Segurar A por 0.75 segundos (23 frames) inicia o voo
@@ -260,30 +281,24 @@ static void UpdateFlightAndControls(daAlink_c* link) {
         g_aHoldFrames++;
         if (g_aHoldFrames == 23 && !g_isFlying) {
             g_isFlying = true;
-            link->speed.y = 48.0f;
-            mDoAud_seStart(Z2SE_EN_DF_WING, &link->current.pos, 0, 0);
-        }
-    } else {
-        g_aHoldFrames = 0;
-    }
-
-    // 2. Comportamento enquanto está voando
-    if (g_isFlying) {
-        link->gravity = 0.0f;
-        g_parnoarBck.play();
-
-        u32 padHold = mDoCPd_c::getHold(PAD_1);
-        if (padHold & PAD_BUTTON_LEFT) {
-            link->speed.y = 30.0f;  // Sobe (D-Pad Esquerda)
-        } else if (padHold & PAD_BUTTON_DOWN) {
-            link->speed.y = -30.0f; // Desce (D-Pad Baixo)
-        } else {
-            link->speed.y = 0.0f;   // Flutua parado
-        }
-
-        // Bloqueia D-Pad padrão do jogo (Mapa e Midna) enquanto estiver voando
-mDoCPd_c::m_cpadInfo[PAD_1].mButton &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
-mDoCPd_c::m_cpadInfo[PAD_1].mTrig   &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
+link->speed.y = 48.0f;
+mDoAud_seStart(0x00030120, &link->current.pos, 0, 0);
+}
+} else {
+g_aHoldFrames = 0;
+}
+// 2. Comportamento enquanto está voando
+if (g_isFlying) {
+link->gravity = 0.0f;
+g_parnoarBck.play();
+u32 padHold = mDoCPd_c::getHold(PAD_1);
+if (padHold & PAD_BUTTON_LEFT) {
+link->speed.y = 30.0f;  // Sobe (D-Pad Esquerda)
+} else if (padHold & PAD_BUTTON_DOWN) {
+link->speed.y = -30.0f; // Desce (D-Pad Baixo)
+} else {
+link->speed.y = 0.0f;   // Flutua parado
+}
 float stickX = mDoCPd_c::getStickX(PAD_1);
 float stickY = mDoCPd_c::getStickY(PAD_1);
 float stickMag = mDoCPd_c::getStickValue(PAD_1);
@@ -386,6 +401,7 @@ static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
 daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
 if (!link) return HOOK_CONTINUE;
 InitSusanooResources();
+CheckCustomInventoryItems(link);
 if (g_isTransformed) {
 if (link->mDamageTimer > 0 && g_lastDamageTimer == 0) {
 g_hitCounter++;
@@ -408,23 +424,6 @@ DrawGhostModel(g_swordModel);
 }
 return HOOK_CONTINUE;
 }
-static HookAction on_check_item_set_pre(ModContext*, void* args, void*, void*) {
-daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
-u8 itemNo = mods::arg_ref(args, 1);
-if (itemNo == ITEM_SUSANOO_SOUL) {
-ToggleTransformation(link, !g_isTransformed);
-return HOOK_HANDLED;
-}
-if (itemNo == ITEM_STYLE_PZ && g_isTransformed) {
-g_currentStyle = STYLE_PUPPET_ZELDA;
-return HOOK_HANDLED;
-}
-if (itemNo == ITEM_STYLE_DS && g_isTransformed) {
-g_currentStyle = STYLE_DEATH_SWORD;
-return HOOK_HANDLED;
-}
-return HOOK_CONTINUE;
-}
 static HookAction on_attention_run_pre(ModContext*, void* args, void*, void*) {
 if (g_isTransformed) {
 dAttention_c* attn = mods::arg_ref<dAttention_c*>(args, 0);
@@ -441,7 +440,6 @@ extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
 mods::hook::add_post(on_link_execute_post);
 mods::hook::add_post(on_link_draw_post);
-mods::hook::add_pre(on_check_item_set_pre);
 mods::hook::add_pre(on_attention_run_pre);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;

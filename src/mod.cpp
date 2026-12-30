@@ -104,7 +104,7 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
     u32 allButtons = mDoCPd_c::getHold(PAD_1) | mDoCPd_c::getTrig(PAD_1);
 
     // RT no controle de Xbox corresponde a PAD_TRIGGER_R (botão R do GameCube)
-    bool holdingRT = (allButtons & JUTGamePad::R) != 0;
+        bool holdingRT = (allButtons & PAD_TRIGGER_R) != 0;
 
     // C-Esquerdo no controle de GameCube corresponde ao analógico C (SubStick) inclinado para a esquerda
     bool pressedCLeft = (mDoCPd_c::getSubStickX(PAD_1) < -0.5f);

@@ -19,6 +19,7 @@
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 DEFINE_MOD();
@@ -82,40 +83,62 @@ static int g_jntBackbone2 = -1;
 static dCcD_Sph g_boneHitboxes[5];
 static bool g_hitboxActive = false;
 
-// Itens novos no inventário (slots livres sem substituir itens originais)
+// Itens novos no inventário
 static constexpr u8 ITEM_SUSANOO_SOUL = 0x22;
 static constexpr u8 ITEM_STYLE_PZ     = 0x23;
 static constexpr u8 ITEM_STYLE_DS     = 0x24;
 
 // ==========================================
-// CARREGAMENTO DE RECURSOS DA PASTA RES/
+// CARREGAMENTO DIRETO NA RAM (DISCO + VFS)
 // ==========================================
+static void* ReadRawFileFromDisk(const char* filepath) {
+    std::FILE* f = std::fopen(filepath, "rb");
+    if (!f) return nullptr;
+
+    std::fseek(f, 0, SEEK_END);
+    long size = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+
+    if (size <= 0) {
+        std::fclose(f);
+        return nullptr;
+    }
+
+    // Aloca alinhado em 32 bytes para o motor gráfico J3D/GX
+    void* buffer = std::malloc(static_cast<size_t>(size) + 64);
+    if (buffer) {
+        std::fread(buffer, 1, static_cast<size_t>(size), f);
+    }
+    std::fclose(f);
+    return buffer;
+}
+
 static void* LoadModFileToRam(const char* filename) {
-    const char* prefixes[] = {
-        "/mods/com.seu_nome.armadura_espiritual/",
-        "mods/com.seu_nome.armadura_espiritual/",
-        "/mods/com.seu_nome.armadura_espiritual/res/",
-        "mods/com.seu_nome.armadura_espiritual/res/",
-        "",
-        "/",
+    const char* diskPrefixes[] = {
+        "susanoo_res/",
+        "mods/susanoo_res/",
         "res/",
-        "/res/"
+        "./"
     };
     char fullPath[256];
 
-    for (const char* prefix : prefixes) {
+    // 1. Tenta leitura direta do disco (pasta susanoo_res/ ao lado do Dusklight.exe)
+    for (const char* prefix : diskPrefixes) {
         std::snprintf(fullPath, sizeof(fullPath), "%s%s", prefix, filename);
-        mDoDvdThd_toMainRam_c* dvdCmd = mDoDvdThd_toMainRam_c::create(fullPath, 0, nullptr);
-        if (dvdCmd) {
-            while (!dvdCmd->sync()) {}
-            void* ptr = dvdCmd->getMemAddress();
-            delete dvdCmd;
-            if (ptr != nullptr) {
-                mods::log::info("Arquivo carregado com sucesso!");
-                return ptr;
-            }
+        if (void* ptr = ReadRawFileFromDisk(fullPath)) {
+            return ptr;
         }
     }
+
+    // 2. Fallback para o sistema de DVD virtual do jogo
+    mDoDvdThd_toMainRam_c* dvdCmd = mDoDvdThd_toMainRam_c::create(filename, 0, nullptr);
+    if (dvdCmd) {
+        while (!dvdCmd->sync()) {}
+        void* ptr = dvdCmd->getMemAddress();
+        delete dvdCmd;
+        if (ptr != nullptr) return ptr;
+    }
+
     return nullptr;
 }
 
@@ -135,22 +158,22 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
 static void InitSusanooResources() {
     if (g_resourcesLoaded) return;
 
-    // 1. Entrega os itens novos no inventário primeiro com ícone visível (Hawkeye 0x3E)
+    // 1. Registra os itens novos e coloca no SLOT_19 (visível na roda do inventário)
     if (!dComIfGs_isItemFirstBit(ITEM_SUSANOO_SOUL)) {
         dComIfGs_onItemFirstBit(ITEM_SUSANOO_SOUL);
         dItem_data::item_resource[ITEM_SUSANOO_SOUL] = dItem_data::item_resource[0x3E];
         dItem_data::item_resource[ITEM_STYLE_PZ]     = dItem_data::item_resource[0x3E];
         dItem_data::item_resource[ITEM_STYLE_DS]     = dItem_data::item_resource[0x3E];
-        dComIfGs_setItem(SLOT_21, ITEM_SUSANOO_SOUL);
+        dComIfGs_setItem(SLOT_19, ITEM_SUSANOO_SOUL);
     }
 
-    // 2. Carrega susanoo.bmd, parnoar.bck e al_swm.bmd da pasta res/
+    // 2. Carrega susanoo.bmd, parnoar.bck e al_swm.bmd
     void* bmdData = LoadModFileToRam("susanoo.bmd");
     void* bckData = LoadModFileToRam("parnoar.bck");
     void* swdData = LoadModFileToRam("al_swm.bmd");
 
     if (!bmdData) {
-        mods::log::error("Falha ao carregar susanoo.bmd - verifique se esta na pasta res/");
+        mods::log::error("Coloque susanoo.bmd, parnoar.bck e al_swm.bmd na pasta 'susanoo_res/' ao lado do Dusklight.exe!");
         g_resourcesLoaded = true;
         return;
     }
@@ -177,8 +200,6 @@ static void InitSusanooResources() {
         if (swordData) {
             g_swordModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
         }
-    } else {
-        mods::log::warn("al_swm.bmd nao encontrado na pasta res/");
     }
 
     g_resourcesLoaded = true;
@@ -203,20 +224,27 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     dComIfGp_particle_set(0x8615, &link->current.pos, &link->shape_angle, &effectScale);
 
     if (g_isTransformed) {
-        dComIfGs_setItem(SLOT_22, ITEM_STYLE_PZ);
-        dComIfGs_setItem(SLOT_23, ITEM_STYLE_DS);
+        dComIfGs_setItem(SLOT_18, ITEM_STYLE_PZ);
+        dComIfGs_setItem(SLOT_20, ITEM_STYLE_DS);
     } else {
-        dComIfGs_setItem(SLOT_22, dItemNo_NONE_e);
-        dComIfGs_setItem(SLOT_23, dItemNo_NONE_e);
+        dComIfGs_setItem(SLOT_18, dItemNo_NONE_e);
+        dComIfGs_setItem(SLOT_20, dItemNo_NONE_e);
         link->gravity = -3.4f;
     }
 }
 
-// Verifica uso dos itens novos equipados em X ou Y
+// Verifica uso dos itens no inventário (X/Y) ou atalho L + D-Pad Cima
 static void CheckCustomInventoryItems(daAlink_c* link) {
     u32 trig = mDoCPd_c::getTrig(PAD_1);
-    int equipIdx = -1;
+    u32 hold = mDoCPd_c::getHold(PAD_1);
 
+    // Atalho rápido: Segurar L + D-Pad Cima ativa/desativa instantaneamente
+    if ((hold & PAD_TRIGGER_L) && (trig & PAD_BUTTON_UP)) {
+        ToggleTransformation(link, !g_isTransformed);
+        return;
+    }
+
+    int equipIdx = -1;
     if (trig & PAD_BUTTON_X) equipIdx = 0;
     else if (trig & PAD_BUTTON_Y) equipIdx = 1;
 
@@ -262,25 +290,23 @@ static void CastPuppetZeldaOrb(daAlink_c* link) {
 static void ExecuteDeathSwordDash(daAlink_c* link) {
     fopAc_ac_c* target = link->mTargetedActor;
     if (target != nullptr) {
-        s16 angleY = cLib_targetAngleY(&link->current.pos, &target->current.pos);
-        link->shape_angle.y = angleY;
-        link->current.angle.y = angleY;
-
-        if (g_isFlying) {
-            float dy = target->current.pos.y - link->current.pos.y;
-            float distXZ = link->current.pos.absXZ(target->current.pos);
-            if (distXZ > 10.0f) {
-                link->speed.y = (dy / distXZ) * 55.0f;
-            }
-        }
-    }
-    link->mNormalSpeed = 60.0f;
-    g_hitboxActive = true;
-    mDoAud_seStart(0x00030180, &link->current.pos, 0, 0);
+s16 angleY = cLib_targetAngleY(&link->current.pos, &target->current.pos);
+link->shape_angle.y = angleY;
+link->current.angle.y = angleY;
+if (g_isFlying) {
+float dy = target->current.pos.y - link->current.pos.y;
+float distXZ = link->current.pos.absXZ(target->current.pos);
+if (distXZ > 10.0f) {
+link->speed.y = (dy / distXZ) * 55.0f;
 }
-
+}
+}
+link->mNormalSpeed = 60.0f;
+g_hitboxActive = true;
+mDoAud_seStart(0x00030180, &link->current.pos, 0, 0);
+}
 static void CastDeathSwordOrbs(daAlink_c* link) {
-    cXyz basePos = link->current.pos;
+cXyz basePos = link->current.pos;
 if (g_susanooModel && g_jntWeaponL >= 0) {
 MtxP mtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
 basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
@@ -368,7 +394,6 @@ cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
-// Posiciona o gigante para que o osso 'head' envolva o Link
 cXyz basePos = link->current.pos;
 basePos.y -= (185.0f * SUSANOO_SCALE) - 90.0f;
 mDoMtx_stack_c::transS(basePos);
@@ -430,7 +455,6 @@ ToggleTransformation(link, false);
 }
 }
 g_lastDamageTimer = link->mDamageTimer;
-// Estende o alcance da mira Z-Targeting (L) para travar alvos bem distantes no ar
 if (dAttention_c* attn = dComIfGp_getAttention()) {
 for (int i = 0; i < 8; i++) {
 auto& tbl = attn->getDistTable(i);
@@ -455,8 +479,8 @@ DrawGhostModel(g_swordModel);
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    mods::hook::add_post<LinkExecute>(on_link_execute_post);
-    mods::hook::add_post<LinkDraw>(on_link_draw_post);
+mods::hook::add_post(on_link_execute_post);
+mods::hook::add_post(on_link_draw_post);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;
 }

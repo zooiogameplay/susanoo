@@ -26,11 +26,10 @@ IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
 
 // ==========================================
-// HOOKS DO JOGO (Membros Reais Confirmados)
+// HOOKS DO JOGO
 // ==========================================
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
-DEFINE_HOOK(&dAttention_c::Run, AttentionRun);
 
 // ==========================================
 // ESTADOS E CONFIGURAÇÕES DO SUSANOO
@@ -171,7 +170,7 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     g_bHoldFrames = 0;
     g_hitboxActive = false;
 
-    mDoAud_seStart(0x00010075, &link->current.pos, 0, 0); // Som de teleporte Twili
+    mDoAud_seStart(0x00010075, &link->current.pos, 0, 0);
     cXyz effectScale(SUSANOO_SCALE * 0.5f, SUSANOO_SCALE * 0.5f, SUSANOO_SCALE * 0.5f);
     dComIfGp_particle_set(0x8615, &link->current.pos, &link->shape_angle, &effectScale);
 
@@ -185,7 +184,7 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     }
 }
 
-// Verifica uso dos itens novos equipados em X, Y ou Z
+// Verifica uso dos itens novos equipados em X ou Y
 static void CheckCustomInventoryItems(daAlink_c* link) {
     u32 trig = mDoCPd_c::getTrig(PAD_1);
     int equipIdx = -1;
@@ -212,7 +211,7 @@ static void CheckCustomInventoryItems(daAlink_c* link) {
 // ==========================================
 static void CastPuppetZeldaTriangle(daAlink_c* link) {
     cXyz targetPos = link->current.pos;
-    fopAc_ac_c* target = link->mTargetedActor.getActor();
+    fopAc_ac_c* target = link->mTargetedActor;
     if (target != nullptr) {
         targetPos = target->current.pos;
     } else {
@@ -233,7 +232,7 @@ static void CastPuppetZeldaOrb(daAlink_c* link) {
 }
 
 static void ExecuteDeathSwordDash(daAlink_c* link) {
-    fopAc_ac_c* target = link->mTargetedActor.getActor();
+    fopAc_ac_c* target = link->mTargetedActor;
     if (target != nullptr) {
         s16 angleY = cLib_targetAngleY(&link->current.pos, &target->current.pos);
         link->shape_angle.y = angleY;
@@ -270,34 +269,32 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
 // VOO LIVRE (A POR 0.75s), ALTITUDE NO D-PAD E COR
 // ==========================================
 static void UpdateFlightAndControls(daAlink_c* link) {
-    // D-Pad Direita troca a cor da armadura em tempo real
     if (mDoCPd_c::getTrig(PAD_1) & PAD_BUTTON_RIGHT) {
         g_colorIndex = (g_colorIndex + 1) % 6;
         mDoAud_seStart(0x00000002, nullptr, 0, 0);
     }
 
-    // 1. Segurar A por 0.75 segundos (23 frames) inicia o voo
     if (mDoCPd_c::getHoldA(PAD_1)) {
         g_aHoldFrames++;
         if (g_aHoldFrames == 23 && !g_isFlying) {
             g_isFlying = true;
-link->speed.y = 48.0f;
-mDoAud_seStart(0x00030120, &link->current.pos, 0, 0);
-}
-} else {
-g_aHoldFrames = 0;
-}
-// 2. Comportamento enquanto está voando
-if (g_isFlying) {
+            link->speed.y = 48.0f;
+            mDoAud_seStart(0x00030120, &link->current.pos, 0, 0);
+        }
+    } else {
+        g_aHoldFrames = 0;
+    }
+
+    if (g_isFlying) {
 link->gravity = 0.0f;
 g_parnoarBck.play();
 u32 padHold = mDoCPd_c::getHold(PAD_1);
 if (padHold & PAD_BUTTON_LEFT) {
-link->speed.y = 30.0f;  // Sobe (D-Pad Esquerda)
+link->speed.y = 30.0f;
 } else if (padHold & PAD_BUTTON_DOWN) {
-link->speed.y = -30.0f; // Desce (D-Pad Baixo)
+link->speed.y = -30.0f;
 } else {
-link->speed.y = 0.0f;   // Flutua parado
+link->speed.y = 0.0f;
 }
 float stickX = mDoCPd_c::getStickX(PAD_1);
 float stickY = mDoCPd_c::getStickY(PAD_1);
@@ -316,7 +313,6 @@ g_isFlying = false;
 link->gravity = -3.4f;
 }
 }
-// 3. Processamento do Botão B (Toque Rápido vs Segurar 0.5s / 1.0s)
 if (mDoCPd_c::getHoldB(PAD_1)) {
 g_bHoldFrames++;
 if (g_currentStyle == STYLE_PUPPET_ZELDA && g_bHoldFrames == 30 && !g_bActionFired) {
@@ -348,7 +344,6 @@ cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
-// Posiciona o gigante para que o osso 'head' envolva o Link
 cXyz basePos = link->current.pos;
 basePos.y -= (185.0f * SUSANOO_SCALE) - 90.0f;
 mDoMtx_stack_c::transS(basePos);
@@ -410,6 +405,13 @@ ToggleTransformation(link, false);
 }
 }
 g_lastDamageTimer = link->mDamageTimer;
+// Estende o alcance da mira Z-Targeting (L) para travar alvos bem distantes no ar
+for (int i = 0; i < 8; i++) {
+if (DistTbl* tbl = dComIfGp_getAttention().getDistTable(i)) {
+tbl->mDistMax = 12000.0f;
+tbl->mDistMaxRelease = 14000.0f;
+}
+}
 UpdateFlightAndControls(link);
 } else {
 g_lastDamageTimer = 0;
@@ -424,15 +426,6 @@ DrawGhostModel(g_swordModel);
 }
 return HOOK_CONTINUE;
 }
-static HookAction on_attention_run_pre(ModContext*, void* args, void*, void*) {
-if (g_isTransformed) {
-dAttention_c* attn = mods::arg_ref<dAttention_c*>(args, 0);
-if (attn) {
-attn->mMaxDist = 12000.0f;
-}
-}
-return HOOK_CONTINUE;
-}
 // ==========================================
 // INICIALIZAÇÃO DO MOD
 // ==========================================
@@ -440,7 +433,6 @@ extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
 mods::hook::add_post(on_link_execute_post);
 mods::hook::add_post(on_link_draw_post);
-mods::hook::add_pre(on_attention_run_pre);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;
 }

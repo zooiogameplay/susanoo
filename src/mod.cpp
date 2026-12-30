@@ -91,8 +91,17 @@ static constexpr u8 ITEM_STYLE_DS     = 0x24;
 // CARREGAMENTO DE RECURSOS DA PASTA RES/
 // ==========================================
 static void* LoadModFileToRam(const char* filename) {
-    const char* prefixes[] = { "", "/", "res/", "/res/" };
-    char fullPath[128];
+    const char* prefixes[] = {
+        "/mods/com.seu_nome.armadura_espiritual/",
+        "mods/com.seu_nome.armadura_espiritual/",
+        "/mods/com.seu_nome.armadura_espiritual/res/",
+        "mods/com.seu_nome.armadura_espiritual/res/",
+        "",
+        "/",
+        "res/",
+        "/res/"
+    };
+    char fullPath[256];
 
     for (const char* prefix : prefixes) {
         std::snprintf(fullPath, sizeof(fullPath), "%s%s", prefix, filename);
@@ -102,6 +111,7 @@ static void* LoadModFileToRam(const char* filename) {
             void* ptr = dvdCmd->getMemAddress();
             delete dvdCmd;
             if (ptr != nullptr) {
+                mods::log::info("Arquivo carregado com sucesso!");
                 return ptr;
             }
         }
@@ -271,14 +281,13 @@ static void ExecuteDeathSwordDash(daAlink_c* link) {
 
 static void CastDeathSwordOrbs(daAlink_c* link) {
     cXyz basePos = link->current.pos;
-    if (g_susanooModel && g_jntWeaponL >= 0) {
-        MtxP mtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
-        basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
-    }
-
-    for (int side = -1; side <= 1; side += 2) {
-        csXyz angle = link->shape_angle;
-        angle.y += (s16)(side * 0x0700);
+if (g_susanooModel && g_jntWeaponL >= 0) {
+MtxP mtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
+basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
+}
+for (int side = -1; side <= 1; side += 2) {
+csXyz angle = link->shape_angle;
+angle.y += (s16)(side * 0x0700);
 fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
 }
 }
@@ -446,8 +455,8 @@ DrawGhostModel(g_swordModel);
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    mods::hook::add_post<LinkExecute>(on_link_execute_post);
-    mods::hook::add_post<LinkDraw>(on_link_draw_post);
+mods::hook::add_post(on_link_execute_post);
+mods::hook::add_post(on_link_draw_post);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;
 }

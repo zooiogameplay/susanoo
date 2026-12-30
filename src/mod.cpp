@@ -26,12 +26,12 @@ IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
 
 // ==========================================
-// HOOKS DO JOGO
+// HOOKS DO JOGO (Ponteiros de Função Reais)
 // ==========================================
-DEFINE_HOOK(daAlink_c__execute, LinkExecute);
-DEFINE_HOOK(daAlink_c__draw, LinkDraw);
-DEFINE_HOOK(daAlink_c__checkItemSet, CheckItemSet);
-DEFINE_HOOK(dAttention_c__run, AttentionRun);
+DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
+DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
+DEFINE_HOOK(&daAlink_c::checkItemSet, CheckItemSet);
+DEFINE_HOOK(&dAttention_c::run, AttentionRun);
 
 // ==========================================
 // ESTADOS E CONFIGURAÇÕES DO SUSANOO
@@ -47,12 +47,12 @@ static CombatStyle g_currentStyle = STYLE_PUPPET_ZELDA;
 
 // Contadores (30 FPS no TP: 0.75s = 23 frames | 0.5s = 15 frames | 1.0s = 30 frames)
 static int g_hitCounter = 0;
-static u32 g_lastDamageTimer = 0;
+static int g_lastDamageTimer = 0;
 static int g_aHoldFrames = 0;
 static int g_bHoldFrames = 0;
 static bool g_bActionFired = false;
 
-// Visual: 60% de opacidade (Alpha = 0.60f -> 153/255) e Presets de Cor (D-Pad Direita)
+// Visual: 60% de opacidade e Presets de Cor (D-Pad Direita)
 static int g_colorIndex = 0;
 static const float g_colorPresets[6][3] = {
     { 0.25f, 0.65f, 1.00f }, // 0: Azul Espectral
@@ -103,8 +103,10 @@ static void* LoadModFileToRam(const char* path) {
 static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
     if (!modelData || !modelData->getJointName()) return -1;
     JUTNameTab* nameTab = modelData->getJointName();
-    for (u16 i = 0; i < nameTab->getNum(); i++) {
-        if (std::strcmp(nameTab->getName(i), jointName) == 0) {
+    u16 jointCount = modelData->getJointNum();
+    for (u16 i = 0; i < jointCount; i++) {
+        const char* name = nameTab->getName(i);
+        if (name && std::strcmp(name, jointName) == 0) {
             return static_cast<int>(i);
         }
     }
@@ -180,7 +182,7 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     } else {
         dComIfGs_setItem(SLOT_22, dItemNo_NONE_e);
         dComIfGs_setItem(SLOT_23, dItemNo_NONE_e);
-        link->mGravity = -3.4f;
+        link->gravity = -3.4f;
     }
 }
 
@@ -189,8 +191,9 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
 // ==========================================
 static void CastPuppetZeldaTriangle(daAlink_c* link) {
     cXyz targetPos = link->current.pos;
-    if (link->getAttnActorP() != nullptr) {
-        targetPos = link->getAttnActorP()->current.pos;
+    fopAc_ac_c* target = link->mTargetedActor.getActor();
+    if (target != nullptr) {
+        targetPos = target->current.pos;
     } else {
         targetPos.x += cM_ssin(link->shape_angle.y) * 600.0f;
         targetPos.z += cM_scos(link->shape_angle.y) * 600.0f;
@@ -209,7 +212,7 @@ static void CastPuppetZeldaOrb(daAlink_c* link) {
 }
 
 static void ExecuteDeathSwordDash(daAlink_c* link) {
-    fopAc_ac_c* target = link->getAttnActorP();
+    fopAc_ac_c* target = link->mTargetedActor.getActor();
     if (target != nullptr) {
         s16 angleY = cLib_targetAngleY(&link->current.pos, &target->current.pos);
         link->shape_angle.y = angleY;
@@ -223,7 +226,7 @@ static void ExecuteDeathSwordDash(daAlink_c* link) {
             }
         }
     }
-    link->setForwardSpeed(60.0f);
+    link->mNormalSpeed = 60.0f;
     g_hitboxActive = true;
     mDoAud_seStart(Z2SE_EN_MD_DASH, &link->current.pos, 0, 0);
 }
@@ -237,7 +240,7 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
 
     for (int side = -1; side <= 1; side += 2) {
         csXyz angle = link->shape_angle;
-        angle.y += side * 0x0700;
+        angle.y += static_cast<s16>(side * 0x0700);
         fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
     }
 }
@@ -246,11 +249,13 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
 // VOO LIVRE (A POR 0.75s), ALTITUDE NO D-PAD E COR
 // ==========================================
 static void UpdateFlightAndControls(daAlink_c* link) {
+    // D-Pad Direita troca a cor da armadura em tempo real
     if (mDoCPd_c::getTrig(PAD_1) & PAD_BUTTON_RIGHT) {
         g_colorIndex = (g_colorIndex + 1) % 6;
         mDoAud_seStart(Z2SE_SY_CURSOR_ITEM, nullptr, 0, 0);
     }
 
+    // 1. Segurar A por 0.75 segundos (23 frames) inicia o voo
     if (mDoCPd_c::getHoldA(PAD_1)) {
         g_aHoldFrames++;
         if (g_aHoldFrames == 23 && !g_isFlying) {
@@ -262,39 +267,41 @@ static void UpdateFlightAndControls(daAlink_c* link) {
         g_aHoldFrames = 0;
     }
 
+    // 2. Comportamento enquanto está voando
     if (g_isFlying) {
-        link->mGravity = 0.0f;
+        link->gravity = 0.0f;
         g_parnoarBck.play();
 
         u32 padHold = mDoCPd_c::getHold(PAD_1);
         if (padHold & PAD_BUTTON_LEFT) {
-            link->speed.y = 30.0f;
+            link->speed.y = 30.0f;  // Sobe (D-Pad Esquerda)
         } else if (padHold & PAD_BUTTON_DOWN) {
-            link->speed.y = -30.0f;
+            link->speed.y = -30.0f; // Desce (D-Pad Baixo)
         } else {
-            link->speed.y = 0.0f;
+            link->speed.y = 0.0f;   // Flutua parado
         }
 
-        mDoCPd_c::getPad(PAD_1)->mButton &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
-        mDoCPd_c::getPad(PAD_1)->mTrig   &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
-
-        float stickX = mDoCPd_c::getStickX(PAD_1);
-        float stickY = mDoCPd_c::getStickY(PAD_1);
-        float stickMag = mDoCPd_c::getStickValue(PAD_1);
-        if (stickMag > 0.1f) {
-            s16 camAngleY = dCam_getBody()->mAngle.y;
+        // Bloqueia D-Pad padrão do jogo (Mapa e Midna) enquanto estiver voando
+mDoCPd_c::m_cpadInfo[PAD_1].mButton &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
+mDoCPd_c::m_cpadInfo[PAD_1].mTrig   &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
+float stickX = mDoCPd_c::getStickX(PAD_1);
+float stickY = mDoCPd_c::getStickY(PAD_1);
+float stickMag = mDoCPd_c::getStickValue(PAD_1);
+if (stickMag > 0.1f) {
+s16 camAngleY = fopCamM_GetAngleY(dComIfGp_getCamera(0));
 s16 moveAngle = camAngleY + cM_atan2s(-stickX, -stickY);
 link->shape_angle.y = moveAngle;
 link->current.angle.y = moveAngle;
-link->setForwardSpeed(stickMag * 38.0f);
+link->mNormalSpeed = stickMag * 38.0f;
 } else {
-link->setForwardSpeed(0.0f);
+link->mNormalSpeed = 0.0f;
 }
-if (link->mAcch.ChkGroundHit() && link->speed.y <= 0.0f) {
+if (link->mLinkAcch.ChkGroundHit() && link->speed.y <= 0.0f) {
 g_isFlying = false;
-link->mGravity = -3.4f;
+link->gravity = -3.4f;
 }
 }
+// 3. Processamento do Botão B (Toque Rápido vs Segurar 0.5s / 1.0s)
 if (mDoCPd_c::getHoldB(PAD_1)) {
 g_bHoldFrames++;
 if (g_currentStyle == STYLE_PUPPET_ZELDA && g_bHoldFrames == 30 && !g_bActionFired) {
@@ -326,6 +333,7 @@ cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
+// Posiciona o gigante para que o osso 'head' envolva o Link
 cXyz basePos = link->current.pos;
 basePos.y -= (185.0f * SUSANOO_SCALE) - 90.0f;
 mDoMtx_stack_c::transS(basePos);
@@ -342,7 +350,7 @@ g_swordModel->calc();
 }
 int boneIndices[5] = { g_jntHead, g_jntHandL, g_jntHandR, g_jntWeaponL, g_jntBackbone2 };
 float boneRadii[5] = { 110.0f, 95.0f, 95.0f, 180.0f, 160.0f };
-if (g_hitboxActive || link->checkCutType()) {
+if (g_hitboxActive || link->checkCutAction()) {
 for (int i = 0; i < 5; i++) {
 if (boneIndices[i] >= 0) {
 MtxP mtx = g_susanooModel->getAnmMtx(boneIndices[i]);
@@ -375,7 +383,7 @@ mDoExt_modelUpdateDL(model);
 // HOOKS PRINCIPAIS DO JOGO
 // ==========================================
 static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
-daAlink_c* link = mods::arg_val<daAlink_c*>(args, 0);
+daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
 if (!link) return HOOK_CONTINUE;
 InitSusanooResources();
 if (g_isTransformed) {
@@ -386,7 +394,6 @@ ToggleTransformation(link, false);
 }
 }
 g_lastDamageTimer = link->mDamageTimer;
-dCam_getBody()->mDistance = 1450.0f;
 UpdateFlightAndControls(link);
 } else {
 g_lastDamageTimer = 0;
@@ -402,25 +409,25 @@ DrawGhostModel(g_swordModel);
 return HOOK_CONTINUE;
 }
 static HookAction on_check_item_set_pre(ModContext*, void* args, void*, void*) {
-daAlink_c* link = mods::arg_val<daAlink_c*>(args, 0);
-u8 itemNo = mods::arg_val(args, 1);
+daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
+u8 itemNo = mods::arg_ref(args, 1);
 if (itemNo == ITEM_SUSANOO_SOUL) {
 ToggleTransformation(link, !g_isTransformed);
-return HOOK_SKIP;
+return HOOK_HANDLED;
 }
 if (itemNo == ITEM_STYLE_PZ && g_isTransformed) {
 g_currentStyle = STYLE_PUPPET_ZELDA;
-return HOOK_SKIP;
+return HOOK_HANDLED;
 }
 if (itemNo == ITEM_STYLE_DS && g_isTransformed) {
 g_currentStyle = STYLE_DEATH_SWORD;
-return HOOK_SKIP;
+return HOOK_HANDLED;
 }
 return HOOK_CONTINUE;
 }
 static HookAction on_attention_run_pre(ModContext*, void* args, void*, void*) {
 if (g_isTransformed) {
-dAttention_c* attn = mods::arg_val<dAttention_c*>(args, 0);
+dAttention_c* attn = mods::arg_ref<dAttention_c*>(args, 0);
 if (attn) {
 attn->mMaxDist = 12000.0f;
 }

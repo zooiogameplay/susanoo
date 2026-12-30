@@ -1,12 +1,25 @@
-#include <dusklight/mod.hpp>
-#include <d/actor/d_a_alink.h>
-#include <d/d_com_inf_game.h>
-#include <m_Do/m_Do_ext.h>
-#include <m_Do/m_Do_mtx.h>
-#include <m_Do/m_Do_controller_pad.h>
-#include <JSystem/J3DGraphAnimator/J3DModel.h>
-#include <JSystem/J3DGraphAnimator/J3DAnimation.h>
+#include "mods/service.hpp"
+#include "mods/svc/hook.hpp"
+#include "mods/svc/log.hpp"
+
+// Game & JSystem includes
+#include "d/actor/d_a_alink.h"
+#include "d/d_com_inf_game.h"
+#include "m_Do/m_Do_ext.h"
+#include "m_Do/m_Do_mtx.h"
+#include "m_Do/m_Do_controller_pad.h"
+#include "JSystem/J3DGraphAnimator/J3DModel.h"
+#include "JSystem/J3DGraphAnimator/J3DAnimation.h"
 #include <cstring>
+
+DEFINE_MOD();
+
+IMPORT_SERVICE(LogService, svc_log);
+IMPORT_SERVICE(HookService, svc_hook);
+
+// Hooks nas funções de atualização e renderização do Link
+DEFINE_HOOK(daAlink_c::execute, LinkExecute);
+DEFINE_HOOK(daAlink_c::draw, LinkDraw);
 
 // Nomes exatos dos arquivos dentro de res/Object/Susanoo.arc
 static const char* ARC_NAME = "Susanoo";
@@ -17,7 +30,7 @@ static const char* FLOAT_BCK = "parnoar.bck";
 // Escala 7x conforme solicitado
 static const float SUSANOO_SCALE = 7.0f;
 
-// Variáveis de estado do mod
+// Estado do Susanoo
 static bool g_susanooActive = false;
 static int g_toggleCooldown = 0;
 static bool g_resLoaded = false;
@@ -75,12 +88,13 @@ static bool initSusanooResources() {
     g_weaponRJointIdx = findJointIndex(susanooData, "weaponR");
 
     g_resLoaded = true;
+    mods::log::info("Susanoo resources loaded successfully!");
     return true;
 }
 
-DUSKLIGHT_HOOK(int, daAlink_execute, daAlink_c* link) {
-    int ret = original(link);
-    if (!link) return ret;
+static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
+    daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
+    if (!link) return HOOK_CONTINUE;
 
     if (g_toggleCooldown > 0) {
         g_toggleCooldown--;
@@ -90,21 +104,22 @@ DUSKLIGHT_HOOK(int, daAlink_execute, daAlink_c* link) {
     u32 trigButtons = mDoCPd_c::getTrig(PAD_1);
     u32 allButtons = heldButtons | trigButtons;
 
-    // RT no controle de Xbox equivale ao botão R do GameCube (CButton::R)
+    // RT (botão R do GameCube) + C-Esquerdo
     bool holdingRT = (allButtons & CButton::R) != 0;
     bool pressedCLeft = (allButtons & CButton::C_LEFT) != 0;
 
     if (holdingRT && pressedCLeft && g_toggleCooldown == 0) {
         g_susanooActive = !g_susanooActive;
         g_toggleCooldown = 30;
+        mods::log::info(g_susanooActive ? "Susanoo ATIVADO" : "Susanoo DESATIVADO");
     }
 
     if (!g_susanooActive) {
-        return ret;
+        return HOOK_CONTINUE;
     }
 
     if (!initSusanooResources()) {
-        return ret;
+        return HOOK_CONTINUE;
     }
 
     // 1. Roda a animação parado no ar (parnoar.bck)
@@ -151,12 +166,10 @@ DUSKLIGHT_HOOK(int, daAlink_execute, daAlink_c* link) {
         g_swordRightModel->calc();
     }
 
-    return ret;
+    return HOOK_CONTINUE;
 }
 
-DUSKLIGHT_HOOK(int, daAlink_draw, daAlink_c* link) {
-    int ret = original(link);
-
+static HookAction on_link_draw_post(ModContext*, void* args, void*, void*) {
     if (g_susanooActive && g_resLoaded && g_susanooModel) {
         mDoExt_modelUpdateDL(g_susanooModel);
 
@@ -168,10 +181,40 @@ DUSKLIGHT_HOOK(int, daAlink_draw, daAlink_c* link) {
         }
     }
 
-    return ret;
+    return HOOK_CONTINUE;
 }
 
-DUSKLIGHT_MOD_INIT() {
-    DUSKLIGHT_INSTALL_HOOK(daAlink_c::execute, daAlink_execute);
-    DUSKLIGHT_INSTALL_HOOK(daAlink_c::draw, daAlink_draw);
+extern "C" {
+MOD_EXPORT ModResult mod_initialize(ModError*) {
+    ModResult resExec = mods::hook::add_post<LinkExecute>(on_link_execute_post);
+    if (resExec != MOD_OK) {
+        mods::log::error("Susanoo: falha ao instalar hook em daAlink_c::execute");
+        return resExec;
+    }
+
+    ModResult resDraw = mods::hook::add_post<LinkDraw>(on_link_draw_post);
+    if (resDraw != MOD_OK) {
+        mods::log::error("Susanoo: falha ao instalar hook em daAlink_c::draw");
+        return resDraw;
+    }
+
+    mods::log::info("Susanoo mod inicializado com sucesso!");
+    return MOD_OK;
+}
+
+MOD_EXPORT ModResult mod_update(ModError*) {
+    return MOD_OK;
+}
+
+MOD_EXPORT ModResult mod_shutdown(ModError*) {
+    g_susanooModel = nullptr;
+    g_swordLeftModel = nullptr;
+    g_swordRightModel = nullptr;
+    if (g_floatAnm) {
+        delete g_floatAnm;
+        g_floatAnm = nullptr;
+    }
+    g_resLoaded = false;
+    return MOD_OK;
+}
 }

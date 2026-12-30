@@ -1,7 +1,3 @@
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <xinput.h>
-
 #include "mods/service.hpp"
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
@@ -22,6 +18,9 @@
 #include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include <cstdio>
 #include <cstring>
+
+// Declaracao direta da API do Windows para detectar R3 sem conflito de macros
+extern "C" short __stdcall GetAsyncKeyState(int vKey);
 
 DEFINE_MOD();
 
@@ -90,7 +89,7 @@ static bool g_hitboxActive = false;
 // DETECÇÃO NATIVA DO CLIQUE R3 (ANALÓGICO DIREITO)
 // ==========================================
 static bool IsR3Triggered() {
-    // 0x2000 = VK_GAMEPAD_RIGHT_THUMBSTICK_BUTTON no Windows (XInput / Xbox / PS4 / PS5)
+    // 0x2000 = VK_GAMEPAD_RIGHT_THUMBSTICK_BUTTON no Windows
     bool r3Now = (GetAsyncKeyState(0x2000) & 0x8000) != 0;
     bool triggered = (r3Now && !g_r3WasDown);
     g_r3WasDown = r3Now;
@@ -146,7 +145,7 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
     for (u16 i = 0; i < jointCount; i++) {
         const char* name = nameTab->getName(i);
         if (name && std::strcmp(name, jointName) == 0) {
-            return static_cast<int>(i);
+            return (int)i;
         }
     }
     return -1;
@@ -185,7 +184,7 @@ static void InitSusanooResources(daAlink_c* link) {
         g_jntBackbone2 = FindJointIndex(modelData, "backbone2");
 
         if (bckData) {
-            J3DAnmTransform* anmTrans = static_cast<J3DAnmTransform*>(J3DAnmLoaderDataBase::load(bckData));
+            J3DAnmTransform* anmTrans = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(bckData);
             if (anmTrans) {
                 g_bckLoaded = g_parnoarBck.init(anmTrans, TRUE, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
             }
@@ -205,14 +204,13 @@ static void InitSusanooResources(daAlink_c* link) {
         }
     }
 
-    // Inicializa as hitboxes com status valido para nunca crashar ao encostar em inimigos
     g_hitboxStts.Init(0xFF, 0xFF, link);
     for (int i = 0; i < 5; i++) {
         g_boneHitboxes[i].SetStts(&g_hitboxStts);
         g_boneHitboxes[i].SetAtType(AT_TYPE_NORMAL_SWORD);
         g_boneHitboxes[i].SetAtAtp(4);
         g_boneHitboxes[i].SetAtSpl(dCcG_At_Spl_UNK_0);
-        g_boneHitboxes[i].SetAtSe(dCcG_SE_HARD_BODY);
+        g_boneHitboxes[i].SetAtSe(dCcG_SE_STONE);
     }
     g_hitboxesInitialized = true;
 
@@ -244,13 +242,11 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
 }
 
 static void CheckTransformationShortcuts(daAlink_c* link) {
-    // Ativacao e desativacao EXCLUSIVA no R3 (sem conflitar com escudo R ou mira L)
     if (IsR3Triggered()) {
         ToggleTransformation(link, !g_isTransformed);
         return;
     }
 
-    // R + D-Pad Esquerda troca entre Puppet Zelda e Death Sword enquanto transformado
     u32 trig = mDoCPd_c::getTrig(PAD_1);
     u32 hold = mDoCPd_c::getHold(PAD_1);
     if (g_isTransformed && (hold & PAD_TRIGGER_R) && (trig & PAD_BUTTON_LEFT)) {
@@ -296,16 +292,17 @@ static void ExecuteDeathSwordDash(daAlink_c* link) {
             float dy = target->current.pos.y - link->current.pos.y;
             float distXZ = link->current.pos.absXZ(target->current.pos);
             if (distXZ > 10.0f) {
-link->speed.y = (dy / distXZ) * 55.0f;
+                link->speed.y = (dy / distXZ) * 55.0f;
+            }
+        }
+    }
+    link->mNormalSpeed = 60.0f;
+    g_hitboxActive = true;
 }
-}
-}
-link->mNormalSpeed = 60.0f;
-g_hitboxActive = true;
-}
+
 static void CastDeathSwordOrbs(daAlink_c* link) {
-cXyz basePos = link->current.pos;
-if (g_susanooModel && g_jntWeaponL >= 0) {
+    cXyz basePos = link->current.pos;
+    if (g_susanooModel && g_jntWeaponL >= 0) {
 MtxP mtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
 if (mtx != nullptr) {
 basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
@@ -313,7 +310,7 @@ basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
 }
 for (int side = -1; side <= 1; side += 2) {
 csXyz angle = link->shape_angle;
-angle.y += static_cast(side * 0x0700);
+angle.y += (s16)(side * 0x0700);
 fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
 }
 }

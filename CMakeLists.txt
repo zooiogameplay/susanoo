@@ -9,7 +9,7 @@ set(DUSKLIGHT_VERSION "v2.0.4")
 include(FetchContent)
 FetchContent_Declare(
     dusklight
-    GIT_REPOSITORY https://github.com
+    GIT_REPOSITORY "https://github.com"
     GIT_TAG ${DUSKLIGHT_VERSION}
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dusklight"
 )

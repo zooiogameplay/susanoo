@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(DUSKLIGHT_VERSION "v2.0.4")
 string(CONCAT DUSKLIGHT_GIT_URL "https://" "https://github.com" "encounter/dusklight.git")
 
+
 include(FetchContent)
 FetchContent_Declare(
     dusklight
@@ -28,4 +29,3 @@ add_mod(my_mod
     OUTPUT_NAME
         "susanoo.dusk"
 )
-

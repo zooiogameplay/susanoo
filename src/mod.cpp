@@ -313,7 +313,7 @@ basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
 }
 for (int side = -1; side <= 1; side += 2) {
 csXyz angle = link->shape_angle;
-angle.y += static_cast(side * 0x0700);
+        angle.y += (s16)(side * 0x0700);
 fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
 }
 }
@@ -477,7 +477,7 @@ g_firstDrawLogged = true;
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-mods::hook::add_post<LinkExecute>(on_link_execute_post);
+    mods::hook::add_post<LinkExecute>(on_link_execute_post);
     mods::hook::add_post<LinkDraw>(on_link_draw_post);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;

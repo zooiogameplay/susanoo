@@ -457,10 +457,9 @@ UpdateSusanooModelAndHitboxes(link);
 }
 static void on_link_draw_post(ModContext*, void*, void*, void*) {
 if (g_currentAlpha > 0.01f) {
-dComIfGd_setListXlu();
+dComIfGd_setList();
 DrawGhostModel(g_susanooModel);
 DrawGhostModel(g_swordModel);
-dComIfGd_setList();
 }
 }
 // ==========================================
@@ -468,7 +467,7 @@ dComIfGd_setList();
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    mods::hook::add_post<LinkExecute>(on_link_execute_post);
+mods::hook::add_post<LinkExecute>(on_link_execute_post);
     mods::hook::add_post<LinkDraw>(on_link_draw_post);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;

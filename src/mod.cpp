@@ -105,7 +105,7 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
     for (u16 i = 0; i < jointCount; i++) {
         const char* name = nameTab->getName(i);
         if (name && std::strcmp(name, jointName) == 0) {
-            return static_cast<int>(i);
+            return (int)i;
         }
     }
     return -1;
@@ -134,7 +134,7 @@ static void InitSusanooResources() {
         g_jntBackbone2 = FindJointIndex(modelData, "backbone2");
 
         if (bckData) {
-            J3DAnmTransform* anmTrans = static_cast<J3DAnmTransform*>(J3DAnmLoaderDataBase::load(bckData));
+            J3DAnmTransform* anmTrans = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(bckData);
             if (anmTrans) {
                 g_parnoarBck.init(anmTrans, TRUE, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
             }
@@ -260,7 +260,7 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
 
     for (int side = -1; side <= 1; side += 2) {
         csXyz angle = link->shape_angle;
-        angle.y += static_cast<s16>(side * 0x0700);
+        angle.y += (s16)(side * 0x0700);
         fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
     }
 }
@@ -289,7 +289,7 @@ static void UpdateFlightAndControls(daAlink_c* link) {
         link->gravity = 0.0f;
         g_parnoarBck.play();
 
-u32 padHold = mDoCPd_c::getHold(PAD_1);
+        u32 padHold = mDoCPd_c::getHold(PAD_1);
 if (padHold & PAD_BUTTON_LEFT) {
 link->speed.y = 30.0f;
 } else if (padHold & PAD_BUTTON_DOWN) {

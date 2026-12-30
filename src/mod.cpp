@@ -225,7 +225,7 @@ static void CheckTransformationShortcuts(daAlink_c* link) {
         }
         if (g_isTransformed && (trig & PAD_BUTTON_LEFT)) {
             g_currentStyle = (g_currentStyle == STYLE_PUPPET_ZELDA) ? STYLE_DEATH_SWORD : STYLE_PUPPET_ZELDA;
-            mods::log::info(g_currentStyle == STYLE_PUPPET_ZELDA ? "Estilo: Puppet Zelda" : "Estilo: Death Sword");
+           mods::log::info("Estilo alternado!");
             return;
         }
     }

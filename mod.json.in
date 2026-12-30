@@ -1,7 +1,7 @@
 {
-  "id": "com.seu_nome.armadura_espiritual",
-  "name": "Armadura Espiritual de Almas",
+  "id": "com.custom.susanoo",
+  "name": "Susanoo Mod",
   "version": "1.0.0",
-  "author": "Seu Nome",
-  "description": "Transformacao gigante estilo Susanoo com voo livre e estilos de combate."
+  "author": "SeuNome",
+  "description": "Invoca o Susanoo gigante ao usar o Shield Attack."
 }

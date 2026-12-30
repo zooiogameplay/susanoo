@@ -1,7 +1,6 @@
 #include "mods/service.hpp"
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
-#include "mods/svc/res.hpp"
 
 // Game includes (Twilight Princess / Dusklight SDK v2.0.2)
 #include "d/actor/d_a_alink.h"
@@ -14,15 +13,17 @@
 #include "f_op/f_op_actor_mng.h"
 #include "m_Do/m_Do_controller_pad.h"
 #include "m_Do/m_Do_ext.h"
+#include "m_Do/m_Do_dvd_thread.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
+#include "JSystem/J3DGraphLoader/J3DModelLoader.h"
+#include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include <cstring>
 
 DEFINE_MOD();
 
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
-IMPORT_SERVICE(ResService, svc_res);
 
 // ==========================================
 // HOOKS DO JOGO
@@ -88,8 +89,17 @@ static constexpr u8 ITEM_STYLE_PZ     = 0x23;
 static constexpr u8 ITEM_STYLE_DS     = 0x24;
 
 // ==========================================
-// BUSCA AUTOMÁTICA DOS ÍNDICES DOS OSSOS
+// CARREGAMENTO DE RECURSOS DA PASTA RES/
 // ==========================================
+static void* LoadModFileToRam(const char* path) {
+    mDoDvdThd_toMainRam_c* dvdCmd = mDoDvdThd_toMainRam_c::create(path, 0, nullptr);
+    if (!dvdCmd) return nullptr;
+    while (!dvdCmd->sync()) {}
+    void* ptr = dvdCmd->getMemAddress();
+    delete dvdCmd;
+    return ptr;
+}
+
 static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
     if (!modelData || !modelData->getJointName()) return -1;
     JUTNameTab* nameTab = modelData->getJointName();
@@ -104,16 +114,17 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
 static void InitSusanooResources() {
     if (g_resourcesLoaded) return;
 
-    void* bmdData = mods::res::load("susanoo.bmd");
-    void* bckData = mods::res::load("parnoar.bck");
-    void* swdData = mods::res::load("Greatsword (original).dusk");
+    void* bmdData = LoadModFileToRam("res/susanoo.bmd");
+    void* bckData = LoadModFileToRam("res/parnoar.bck");
+    void* swdData = LoadModFileToRam("res/Greatsword (original).dusk");
 
     if (!bmdData) {
-        mods::log::error("Falha ao carregar susanoo.bmd da pasta res/");
+        mods::log::error("Falha ao carregar res/susanoo.bmd");
+        g_resourcesLoaded = true;
         return;
     }
 
-    J3DModelData* modelData = mDoExt_J3DModelData__create((J3DModelData*)bmdData, 0x80000, 0x11000084);
+    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x11000084);
     if (modelData) {
         g_susanooModel = mDoExt_J3DModel__create(modelData, 0x80000, 0x11000084);
         g_jntHead      = FindJointIndex(modelData, "head");
@@ -123,12 +134,15 @@ static void InitSusanooResources() {
         g_jntBackbone2 = FindJointIndex(modelData, "backbone2");
 
         if (bckData) {
-            g_parnoarBck.init((J3DAnmTransform*)bckData, TRUE, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
+            J3DAnmTransform* anmTrans = static_cast<J3DAnmTransform*>(J3DAnmLoaderDataBase::load(bckData));
+            if (anmTrans) {
+                g_parnoarBck.init(anmTrans, TRUE, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
+            }
         }
     }
 
     if (swdData) {
-        J3DModelData* swordData = mDoExt_J3DModelData__create((J3DModelData*)swdData, 0x80000, 0x11000084);
+        J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x11000084);
         if (swordData) {
             g_swordModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
         }
@@ -232,13 +246,11 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
 // VOO LIVRE (A POR 0.75s), ALTITUDE NO D-PAD E COR
 // ==========================================
 static void UpdateFlightAndControls(daAlink_c* link) {
-    // D-Pad Direita troca a cor da armadura em tempo real
     if (mDoCPd_c::getTrig(PAD_1) & PAD_BUTTON_RIGHT) {
         g_colorIndex = (g_colorIndex + 1) % 6;
         mDoAud_seStart(Z2SE_SY_CURSOR_ITEM, nullptr, 0, 0);
     }
 
-    // 1. Segurar A por 0.75 segundos (23 frames) inicia o voo
     if (mDoCPd_c::getHoldA(PAD_1)) {
         g_aHoldFrames++;
         if (g_aHoldFrames == 23 && !g_isFlying) {
@@ -250,21 +262,19 @@ static void UpdateFlightAndControls(daAlink_c* link) {
         g_aHoldFrames = 0;
     }
 
-    // 2. Comportamento enquanto está voando
     if (g_isFlying) {
         link->mGravity = 0.0f;
         g_parnoarBck.play();
 
         u32 padHold = mDoCPd_c::getHold(PAD_1);
         if (padHold & PAD_BUTTON_LEFT) {
-            link->speed.y = 30.0f;  // Sobe (D-Pad Esquerda)
+            link->speed.y = 30.0f;
         } else if (padHold & PAD_BUTTON_DOWN) {
-            link->speed.y = -30.0f; // Desce (D-Pad Baixo)
+            link->speed.y = -30.0f;
         } else {
-            link->speed.y = 0.0f;   // Flutua parado
+            link->speed.y = 0.0f;
         }
 
-        // Bloqueia D-Pad padrão do jogo (Mapa e Midna) enquanto estiver voando
         mDoCPd_c::getPad(PAD_1)->mButton &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
         mDoCPd_c::getPad(PAD_1)->mTrig   &= ~(PAD_BUTTON_LEFT | PAD_BUTTON_DOWN);
 
@@ -273,8 +283,8 @@ static void UpdateFlightAndControls(daAlink_c* link) {
         float stickMag = mDoCPd_c::getStickValue(PAD_1);
         if (stickMag > 0.1f) {
             s16 camAngleY = dCam_getBody()->mAngle.y;
-            s16 moveAngle = camAngleY + cM_atan2s(-stickX, -stickY);
-            link->shape_angle.y = moveAngle;
+s16 moveAngle = camAngleY + cM_atan2s(-stickX, -stickY);
+link->shape_angle.y = moveAngle;
 link->current.angle.y = moveAngle;
 link->setForwardSpeed(stickMag * 38.0f);
 } else {
@@ -285,22 +295,21 @@ g_isFlying = false;
 link->mGravity = -3.4f;
 }
 }
-// 3. Processamento do Botão B (Toque Rápido vs Segurar 0.5s / 1.0s)
 if (mDoCPd_c::getHoldB(PAD_1)) {
 g_bHoldFrames++;
 if (g_currentStyle == STYLE_PUPPET_ZELDA && g_bHoldFrames == 30 && !g_bActionFired) {
-CastPuppetZeldaOrb(link); // Segurou 1.0s -> Magia à distância
+CastPuppetZeldaOrb(link);
 g_bActionFired = true;
 } else if (g_currentStyle == STYLE_DEATH_SWORD && g_bHoldFrames == 15 && !g_bActionFired) {
-CastDeathSwordOrbs(link); // Segurou 0.5s -> 2 Bolas de magia
+CastDeathSwordOrbs(link);
 g_bActionFired = true;
 }
 } else {
 if (g_bHoldFrames > 0 && !g_bActionFired) {
 if (g_currentStyle == STYLE_PUPPET_ZELDA) {
-CastPuppetZeldaTriangle(link); // Toque rápido -> Triângulo no chão
+CastPuppetZeldaTriangle(link);
 } else if (g_currentStyle == STYLE_DEATH_SWORD) {
-ExecuteDeathSwordDash(link);   // Toque rápido -> Investida teleguiada
+ExecuteDeathSwordDash(link);
 }
 }
 g_bHoldFrames = 0;
@@ -317,7 +326,6 @@ cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
-// Posiciona o gigante para que o osso 'head' envolva o Link
 cXyz basePos = link->current.pos;
 basePos.y -= (185.0f * SUSANOO_SCALE) - 90.0f;
 mDoMtx_stack_c::transS(basePos);

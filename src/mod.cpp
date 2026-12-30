@@ -17,9 +17,9 @@ DEFINE_MOD();
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
 
-// Hooks nas funções de atualização e renderização do Link
-DEFINE_HOOK(daAlink_c::execute, LinkExecute);
-DEFINE_HOOK(daAlink_c::draw, LinkDraw);
+// Hooks nas funções de atualização e renderização do Link (usando & para métodos de classe)
+DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
+DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
 // Nomes exatos dos arquivos dentro de res/Object/Susanoo.arc
 static const char* ARC_NAME = "Susanoo";
@@ -92,34 +92,39 @@ static bool initSusanooResources() {
     return true;
 }
 
-static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
+// Funções HookPostFn retornam void
+static void on_link_execute_post(ModContext*, void* args, void*, void*) {
     daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
-    if (!link) return HOOK_CONTINUE;
+    if (!link) return;
 
     if (g_toggleCooldown > 0) {
         g_toggleCooldown--;
     }
 
-    u32 heldButtons = mDoCPd_c::getHold(PAD_1);
-    u32 trigButtons = mDoCPd_c::getTrig(PAD_1);
-    u32 allButtons = heldButtons | trigButtons;
+    u32 allButtons = mDoCPd_c::getHold(PAD_1) | mDoCPd_c::getTrig(PAD_1);
 
-    // RT (botão R do GameCube) + C-Esquerdo
-    bool holdingRT = (allButtons & CButton::R) != 0;
-    bool pressedCLeft = (allButtons & CButton::C_LEFT) != 0;
+    // RT no controle de Xbox corresponde a PAD_TRIGGER_R (botão R do GameCube)
+    bool holdingRT = (allButtons & JUTGamePad::R) != 0;
+
+    // C-Esquerdo no controle de GameCube corresponde ao analógico C (SubStick) inclinado para a esquerda
+    bool pressedCLeft = (mDoCPd_c::getSubStickX(PAD_1) < -0.5f);
 
     if (holdingRT && pressedCLeft && g_toggleCooldown == 0) {
         g_susanooActive = !g_susanooActive;
         g_toggleCooldown = 30;
-        mods::log::info(g_susanooActive ? "Susanoo ATIVADO" : "Susanoo DESATIVADO");
+        if (g_susanooActive) {
+            mods::log::info("Susanoo ATIVADO");
+        } else {
+            mods::log::info("Susanoo DESATIVADO");
+        }
     }
 
     if (!g_susanooActive) {
-        return HOOK_CONTINUE;
+        return;
     }
 
     if (!initSusanooResources()) {
-        return HOOK_CONTINUE;
+        return;
     }
 
     // 1. Roda a animação parado no ar (parnoar.bck)
@@ -165,11 +170,9 @@ static HookAction on_link_execute_post(ModContext*, void* args, void*, void*) {
         g_swordRightModel->setBaseTRMtx(rightHandMtx);
         g_swordRightModel->calc();
     }
-
-    return HOOK_CONTINUE;
 }
 
-static HookAction on_link_draw_post(ModContext*, void* args, void*, void*) {
+static void on_link_draw_post(ModContext*, void*, void*, void*) {
     if (g_susanooActive && g_resLoaded && g_susanooModel) {
         mDoExt_modelUpdateDL(g_susanooModel);
 
@@ -180,8 +183,6 @@ static HookAction on_link_draw_post(ModContext*, void* args, void*, void*) {
             mDoExt_modelUpdateDL(g_swordRightModel);
         }
     }
-
-    return HOOK_CONTINUE;
 }
 
 extern "C" {

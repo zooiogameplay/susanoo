@@ -432,8 +432,8 @@ DrawGhostModel(g_swordModel);
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-mods::hook::add_post(on_link_execute_post);
-mods::hook::add_post(on_link_draw_post);
+    mods::hook::add_post<LinkExecute>(on_link_execute_post);
+    mods::hook::add_post<LinkDraw>(on_link_draw_post);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;
 }

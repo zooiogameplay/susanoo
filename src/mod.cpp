@@ -161,10 +161,14 @@ static void InitSusanooResources() {
         return;
     }
 
-    // Flag 0x20000 (DifferedDLBuffer) evita crash ao mudar cor/transparencia em runtime
-    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x20000);
+    mods::log::info("Step 1: Carregando J3DModelData do susanoo.bmd...");
+    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x00000000);
     if (modelData) {
-        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x20000, 0x11000084);
+        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x80000, 0x11000084);
+        if (!g_susanooModel) {
+            g_susanooModel = mDoExt_J3DModel__create(modelData, 0x00000000, 0x00000000);
+        }
+
         g_jntHead      = FindJointIndex(modelData, "head");
         g_jntHandL     = FindJointIndex(modelData, "handL");
         g_jntHandR     = FindJointIndex(modelData, "handR");
@@ -180,14 +184,18 @@ static void InitSusanooResources() {
     }
 
     if (swdData) {
-        J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x20000);
+        mods::log::info("Step 2: Carregando J3DModelData do al_swm.bmd...");
+        J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x00000000);
         if (swordData) {
-            g_swordModel = mDoExt_J3DModel__create(swordData, 0x20000, 0x11000084);
+            g_swordModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
+            if (!g_swordModel) {
+                g_swordModel = mDoExt_J3DModel__create(swordData, 0x00000000, 0x00000000);
+            }
         }
     }
 
     g_resourcesLoaded = true;
-    mods::log::info("Susanoo carregado! Use L + D-Pad Cima para ativar/desativar.");
+    mods::log::info("Step 3: Susanoo pronto! Use L + D-Pad Cima para ativar/desativar.");
 }
 
 // ==========================================
@@ -211,9 +219,6 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     }
 }
 
-// Atalhos rápidos sem crashar o HUD do inventário:
-// L + D-Pad Cima: Liga/Desliga o Susanoo
-// L + D-Pad Esquerda: Troca o Estilo (Puppet Zelda <-> Death Sword)
 static void CheckTransformationShortcuts(daAlink_c* link) {
     u32 trig = mDoCPd_c::getTrig(PAD_1);
     u32 hold = mDoCPd_c::getHold(PAD_1);
@@ -225,7 +230,7 @@ static void CheckTransformationShortcuts(daAlink_c* link) {
         }
         if (g_isTransformed && (trig & PAD_BUTTON_LEFT)) {
             g_currentStyle = (g_currentStyle == STYLE_PUPPET_ZELDA) ? STYLE_DEATH_SWORD : STYLE_PUPPET_ZELDA;
-           mods::log::info("Estilo alternado!");
+            mods::log::info("Estilo alternado!");
             return;
         }
     }
@@ -295,12 +300,10 @@ static void UpdateFlightAndControls(daAlink_c* link) {
     u32 trig = mDoCPd_c::getTrig(PAD_1);
     u32 hold = mDoCPd_c::getHold(PAD_1);
 
-    // D-Pad Direita troca a cor da armadura em tempo real
     if (trig & PAD_BUTTON_RIGHT) {
         g_colorIndex = (g_colorIndex + 1) % 6;
     }
 
-    // 1. Segurar A por 0.75 segundos (23 frames) inicia o voo
 if (mDoCPd_c::getHoldA(PAD_1)) {
 g_aHoldFrames++;
 if (g_aHoldFrames == 23 && !g_isFlying) {
@@ -310,18 +313,17 @@ link->speed.y = 48.0f;
 } else {
 g_aHoldFrames = 0;
 }
-// 2. Comportamento enquanto está voando
 if (g_isFlying) {
 link->gravity = 0.0f;
 if (g_bckLoaded) {
 g_parnoarBck.play();
 }
 if (!(hold & PAD_TRIGGER_L) && (hold & PAD_BUTTON_LEFT)) {
-link->speed.y = 30.0f;  // Sobe (D-Pad Esquerda)
+link->speed.y = 30.0f;
 } else if (hold & PAD_BUTTON_DOWN) {
-link->speed.y = -30.0f; // Desce (D-Pad Baixo)
+link->speed.y = -30.0f;
 } else {
-link->speed.y = 0.0f;   // Flutua parado
+link->speed.y = 0.0f;
 }
 float stickX = mDoCPd_c::getStickX(PAD_1);
 float stickY = mDoCPd_c::getStickY(PAD_1);
@@ -340,7 +342,6 @@ g_isFlying = false;
 link->gravity = -3.4f;
 }
 }
-// 3. Processamento do Botão B (Toque Rápido vs Segurar 0.5s / 1.0s)
 if (mDoCPd_c::getHoldB(PAD_1)) {
 g_bHoldFrames++;
 if (g_currentStyle == STYLE_PUPPET_ZELDA && g_bHoldFrames == 30 && !g_bActionFired) {
@@ -372,7 +373,6 @@ cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
-// Posiciona o gigante para que o osso 'head' envolva o Link
 cXyz basePos = link->current.pos;
 basePos.y -= (185.0f * SUSANOO_SCALE) - 90.0f;
 mDoMtx_stack_c::transS(basePos);
@@ -413,13 +413,18 @@ tevColor.r = (s16)(g_colorPresets[g_colorIndex][0] * 255.0f);
 tevColor.g = (s16)(g_colorPresets[g_colorIndex][1] * 255.0f);
 tevColor.b = (s16)(g_colorPresets[g_colorIndex][2] * 255.0f);
 tevColor.a = (s16)(g_currentAlpha * 255.0f);
-for (u16 i = 0; i < modelData->getMaterialNum(); i++) {
+u16 matNum = modelData->getMaterialNum();
+for (u16 i = 0; i < matNum; i++) {
 J3DMaterial* mat = modelData->getMaterialNodePointer(i);
-if (mat && mat->getTevBlock()) {
-mat->getTevBlock()->setTevColor(0, tevColor);
+if (mat) {
+J3DTevBlock* tev = mat->getTevBlock();
+if (tev) {
+tev->setTevColor(0, tevColor);
 }
 }
-mDoExt_modelUpdateDL(model);
+}
+j3dSys.setViewMtx(dComIfGd_getViewRotMtx());
+mDoExt_modelEntryDL(model);
 }
 // ==========================================
 // HOOKS PRINCIPAIS DO JOGO
@@ -452,8 +457,10 @@ UpdateSusanooModelAndHitboxes(link);
 }
 static void on_link_draw_post(ModContext*, void*, void*, void*) {
 if (g_currentAlpha > 0.01f) {
+dComIfGd_setListMaskOff();
 DrawGhostModel(g_susanooModel);
 DrawGhostModel(g_swordModel);
+dComIfGd_setList();
 }
 }
 // ==========================================

@@ -286,8 +286,9 @@ static void UpdateFlightAndControls(daAlink_c* link) {
     }
 
     if (g_isFlying) {
-link->gravity = 0.0f;
-g_parnoarBck.play();
+        link->gravity = 0.0f;
+        g_parnoarBck.play();
+
 u32 padHold = mDoCPd_c::getHold(PAD_1);
 if (padHold & PAD_BUTTON_LEFT) {
 link->speed.y = 30.0f;
@@ -344,6 +345,7 @@ cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
+// Posiciona o gigante para que o osso 'head' envolva o Link
 cXyz basePos = link->current.pos;
 basePos.y -= (185.0f * SUSANOO_SCALE) - 90.0f;
 mDoMtx_stack_c::transS(basePos);
@@ -376,85 +378,69 @@ dComIfG_Ccsp()->Set(&g_boneHitboxes[i]);
 // RENDERIZAÇÃO COM COR CUSTOMIZÁVEL E 60% OPACIDADE
 // ==========================================
 static void DrawGhostModel(J3DModel* model) {
-    if (!model || g_currentAlpha <= 0.01f) return;
-
-    J3DModelData* modelData = model->getModelData();
-    GXColorS10 tevColor;
-    tevColor.r = (s16)(g_colorPresets[g_colorIndex][0] * 255.0f);
-    tevColor.g = (s16)(g_colorPresets[g_colorIndex][1] * 255.0f);
-    tevColor.b = (s16)(g_colorPresets[g_colorIndex][2] * 255.0f);
-    tevColor.a = (s16)(g_currentAlpha * 255.0f);
-
-    for (u16 i = 0; i < modelData->getMaterialNum(); i++) {
-        J3DMaterial* mat = modelData->getMaterialNodePointer(i);
-        mat->getTevBlock()->setTevColor(0, tevColor);
-    }
-
-    mDoExt_modelUpdateDL(model);
+if (!model || g_currentAlpha <= 0.01f) return;
+J3DModelData* modelData = model->getModelData();
+GXColorS10 tevColor;
+tevColor.r = (s16)(g_colorPresets[g_colorIndex][0] * 255.0f);
+tevColor.g = (s16)(g_colorPresets[g_colorIndex][1] * 255.0f);
+tevColor.b = (s16)(g_colorPresets[g_colorIndex][2] * 255.0f);
+tevColor.a = (s16)(g_currentAlpha * 255.0f);
+for (u16 i = 0; i < modelData->getMaterialNum(); i++) {
+J3DMaterial* mat = modelData->getMaterialNodePointer(i);
+mat->getTevBlock()->setTevColor(0, tevColor);
 }
-
+mDoExt_modelUpdateDL(model);
+}
 // ==========================================
 // HOOKS PRINCIPAIS DO JOGO
 // ==========================================
-static void on_link_execute_post(ModContext*, void* args, void*) {
-    daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
-    if (!link) return;
-
-    InitSusanooResources();
-    CheckCustomInventoryItems(link);
-
-    if (g_isTransformed) {
-        if (link->mDamageTimer > 0 && g_lastDamageTimer == 0) {
-            g_hitCounter++;
-            if (g_hitCounter >= 60) {
-                ToggleTransformation(link, false);
-            }
-        }
-        g_lastDamageTimer = link->mDamageTimer;
-
-        // Estende o alcance da mira Z-Targeting (L) para travar alvos bem distantes no ar
-        if (dAttention_c* attn = dComIfGp_getAttention()) {
-            for (int i = 0; i < 8; i++) {
-                auto* tbl = attn->getDistTable(i);
-                if (tbl) {
-                    tbl->mDistMax = 12000.0f;
-                    tbl->mDistMaxRelease = 14000.0f;
-                }
-            }
-        }
-
-        UpdateFlightAndControls(link);
-    } else {
-        g_lastDamageTimer = 0;
-    }
-
-    UpdateSusanooModelAndHitboxes(link);
+static void on_link_execute_post(ModContext*, void* args, void*, void*) {
+daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
+if (!link) return;
+InitSusanooResources();
+CheckCustomInventoryItems(link);
+if (g_isTransformed) {
+if (link->mDamageTimer > 0 && g_lastDamageTimer == 0) {
+g_hitCounter++;
+if (g_hitCounter >= 60) {
+ToggleTransformation(link, false);
 }
-
-static void on_link_draw_post(ModContext*, void*, void*) {
-    if (g_currentAlpha > 0.01f) {
-        DrawGhostModel(g_susanooModel);
-        DrawGhostModel(g_swordModel);
-    }
 }
-
+g_lastDamageTimer = link->mDamageTimer;
+// Estende o alcance da mira Z-Targeting (L) para travar alvos bem distantes no ar
+if (dAttention_c* attn = dComIfGp_getAttention()) {
+for (int i = 0; i < 8; i++) {
+auto& tbl = attn->getDistTable(i);
+tbl.mDistMax = 12000.0f;
+tbl.mDistMaxRelease = 14000.0f;
+}
+}
+UpdateFlightAndControls(link);
+} else {
+g_lastDamageTimer = 0;
+}
+UpdateSusanooModelAndHitboxes(link);
+}
+static void on_link_draw_post(ModContext*, void*, void*, void*) {
+if (g_currentAlpha > 0.01f) {
+DrawGhostModel(g_susanooModel);
+DrawGhostModel(g_swordModel);
+}
+}
 // ==========================================
 // INICIALIZAÇÃO DO MOD
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    mods::hook::add_post<LinkExecute>(on_link_execute_post);
-    mods::hook::add_post<LinkDraw>(on_link_draw_post);
-
-    mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
-    return MOD_OK;
+mods::hook::add_post(on_link_execute_post);
+mods::hook::add_post(on_link_draw_post);
+mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
+return MOD_OK;
 }
-
 MOD_EXPORT ModResult mod_update(ModError*) {
-    return MOD_OK;
+return MOD_OK;
 }
-
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
-    return MOD_OK;
+return MOD_OK;
 }
 }

@@ -19,9 +19,6 @@
 #include <cstdio>
 #include <cstring>
 
-// Declaracao direta da API do Windows para detectar R3 sem conflito de macros
-extern "C" short __stdcall GetAsyncKeyState(int vKey);
-
 DEFINE_MOD();
 
 IMPORT_SERVICE(LogService, svc_log);
@@ -47,10 +44,11 @@ static CombatStyle g_currentStyle = STYLE_PUPPET_ZELDA;
 
 static int g_hitCounter = 0;
 static int g_lastDamageTimer = 0;
+static int g_transformHoldFrames = 0;
+static bool g_transformToggledThisHold = false;
 static int g_aHoldFrames = 0;
 static int g_bHoldFrames = 0;
 static bool g_bActionFired = false;
-static bool g_r3WasDown = false;
 
 static int g_colorIndex = 0;
 static const float g_colorPresets[6][3] = {
@@ -84,17 +82,6 @@ static dCcD_Stts g_hitboxStts;
 static dCcD_Sph g_boneHitboxes[5];
 static bool g_hitboxesInitialized = false;
 static bool g_hitboxActive = false;
-
-// ==========================================
-// DETECÇÃO NATIVA DO CLIQUE R3 (ANALÓGICO DIREITO)
-// ==========================================
-static bool IsR3Triggered() {
-    // 0x2000 = VK_GAMEPAD_RIGHT_THUMBSTICK_BUTTON no Windows
-    bool r3Now = (GetAsyncKeyState(0x2000) & 0x8000) != 0;
-    bool triggered = (r3Now && !g_r3WasDown);
-    g_r3WasDown = r3Now;
-    return triggered;
-}
 
 // ==========================================
 // CARREGAMENTO NA HEAP OFICIAL DO JOGO
@@ -145,7 +132,7 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
     for (u16 i = 0; i < jointCount; i++) {
         const char* name = nameTab->getName(i);
         if (name && std::strcmp(name, jointName) == 0) {
-            return (int)i;
+            return static_cast<int>(i);
         }
     }
     return -1;
@@ -184,7 +171,7 @@ static void InitSusanooResources(daAlink_c* link) {
         g_jntBackbone2 = FindJointIndex(modelData, "backbone2");
 
         if (bckData) {
-            J3DAnmTransform* anmTrans = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(bckData);
+            J3DAnmTransform* anmTrans = static_cast<J3DAnmTransform*>(J3DAnmLoaderDataBase::load(bckData));
             if (anmTrans) {
                 g_bckLoaded = g_parnoarBck.init(anmTrans, TRUE, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
             }
@@ -211,17 +198,16 @@ static void InitSusanooResources(daAlink_c* link) {
         g_boneHitboxes[i].SetAtAtp(4);
         g_boneHitboxes[i].SetAtSpl(dCcG_At_Spl_UNK_0);
         g_boneHitboxes[i].SetAtSe(0);
-
     }
     g_hitboxesInitialized = true;
 
     mDoExt_setCurrentHeap(oldHeap);
     g_resourcesLoaded = true;
-    mods::log::info("Susanoo pronto! Clique no R3 (analogico direito) para ativar ou desativar.");
+    mods::log::info("Susanoo pronto! Segure A por 2 segundos (sem mira e sem segurar nada) para ativar/desativar.");
 }
 
 // ==========================================
-// ATIVAÇÃO / DESATIVAÇÃO EXCLUSIVA NO R3
+// ATIVAÇÃO / DESATIVAÇÃO: SEGURAR A POR 2 SEGUNDOS
 // ==========================================
 static void ToggleTransformation(daAlink_c* link, bool enable) {
     if (g_isTransformed == enable) return;
@@ -235,21 +221,39 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     g_firstDrawLogged = false;
 
     if (g_isTransformed) {
-        mods::log::info("Step A: Susanoo ATIVADO via R3!");
+        mods::log::info("Step A: Susanoo ATIVADO!");
     } else {
         link->gravity = -3.4f;
-        mods::log::info("Susanoo DESATIVADO via R3!");
+        mods::log::info("Susanoo DESATIVADO!");
     }
 }
 
 static void CheckTransformationShortcuts(daAlink_c* link) {
-    if (IsR3Triggered()) {
-        ToggleTransformation(link, !g_isTransformed);
-        return;
-    }
-
     u32 trig = mDoCPd_c::getTrig(PAD_1);
     u32 hold = mDoCPd_c::getHold(PAD_1);
+
+    // Condicoes de seguranca para nao atrapalhar Tecnicas Secretas ou acoes do jogo:
+    // 1. Sem mira travada (mTargetedActor == nullptr e L nao pressionado)
+    // 2. Sem segurar objetos/caixas (mGrabItemAcKeep.getActor() == nullptr)
+    // 3. Sem estar em dialogo/evento (dComIfGp_event_runCheck() == false)
+    bool hasLockOn = (link->mTargetedActor != nullptr) || ((hold & PAD_TRIGGER_L) != 0);
+    bool isHoldingSomething = (link->mGrabItemAcKeep.getActor() != nullptr);
+    bool inEvent = dComIfGp_event_runCheck();
+
+    if (mDoCPd_c::getHoldA(PAD_1) && !hasLockOn && !isHoldingSomething && !inEvent) {
+        g_transformHoldFrames++;
+        // 60 frames a 30 FPS = 2.0 segundos exatos
+        if (g_transformHoldFrames >= 60 && !g_transformToggledThisHold) {
+            g_transformToggledThisHold = true;
+            ToggleTransformation(link, !g_isTransformed);
+            return;
+        }
+    } else {
+        g_transformHoldFrames = 0;
+        g_transformToggledThisHold = false;
+    }
+
+    // R + D-Pad Esquerda troca entre Puppet Zelda e Death Sword enquanto transformado
     if (g_isTransformed && (hold & PAD_TRIGGER_R) && (trig & PAD_BUTTON_LEFT)) {
         g_currentStyle = (g_currentStyle == STYLE_PUPPET_ZELDA) ? STYLE_DEATH_SWORD : STYLE_PUPPET_ZELDA;
         mods::log::info("Estilo alternado!");
@@ -286,24 +290,22 @@ static void ExecuteDeathSwordDash(daAlink_c* link) {
     fopAc_ac_c* target = link->mTargetedActor;
     if (target != nullptr) {
         s16 angleY = cLib_targetAngleY(&link->current.pos, &target->current.pos);
-        link->shape_angle.y = angleY;
-        link->current.angle.y = angleY;
-
-        if (g_isFlying) {
-            float dy = target->current.pos.y - link->current.pos.y;
-            float distXZ = link->current.pos.absXZ(target->current.pos);
-            if (distXZ > 10.0f) {
-                link->speed.y = (dy / distXZ) * 55.0f;
-            }
-        }
-    }
-    link->mNormalSpeed = 60.0f;
-    g_hitboxActive = true;
+link->shape_angle.y = angleY;
+link->current.angle.y = angleY;
+if (g_isFlying) {
+float dy = target->current.pos.y - link->current.pos.y;
+float distXZ = link->current.pos.absXZ(target->current.pos);
+if (distXZ > 10.0f) {
+link->speed.y = (dy / distXZ) * 55.0f;
 }
-
+}
+}
+link->mNormalSpeed = 60.0f;
+g_hitboxActive = true;
+}
 static void CastDeathSwordOrbs(daAlink_c* link) {
-    cXyz basePos = link->current.pos;
-    if (g_susanooModel && g_jntWeaponL >= 0) {
+cXyz basePos = link->current.pos;
+if (g_susanooModel && g_jntWeaponL >= 0) {
 MtxP mtx = g_susanooModel->getAnmMtx(g_jntWeaponL);
 if (mtx != nullptr) {
 basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
@@ -311,7 +313,7 @@ basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
 }
 for (int side = -1; side <= 1; side += 2) {
 csXyz angle = link->shape_angle;
-angle.y += (s16)(side * 0x0700);
+angle.y += static_cast(side * 0x0700);
 fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
 }
 }
@@ -324,6 +326,7 @@ u32 hold = mDoCPd_c::getHold(PAD_1);
 if (trig & PAD_BUTTON_RIGHT) {
 g_colorIndex = (g_colorIndex + 1) % 6;
 }
+// Segurar A por 0.75s (23 frames) inicia o voo enquanto transformado
 if (mDoCPd_c::getHoldA(PAD_1)) {
 g_aHoldFrames++;
 if (g_aHoldFrames == 23 && !g_isFlying) {

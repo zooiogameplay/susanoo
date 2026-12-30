@@ -11,12 +11,13 @@ project(susanoo VERSION 1.0.0 LANGUAGES CXX)
 
 include(FetchContent)
 
+set(DUSK_HOST "https://github.com")
 set(DUSK_REPO_ORG "TwilitRealm")
 set(DUSK_REPO_NAME "dusklight.git")
 
 FetchContent_Declare(
     dusklight
-    GIT_REPOSITORY "https://github.com{DUSK_REPO_ORG}/${DUSK_REPO_NAME}"
+    GIT_REPOSITORY "${DUSK_HOST}/${DUSK_REPO_ORG}/${DUSK_REPO_NAME}"
     GIT_TAG main
     GIT_SHALLOW TRUE
 )

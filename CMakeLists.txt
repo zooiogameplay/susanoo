@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(DUSKLIGHT_VERSION "v2.0.4")
-string(CONCAT DUSKLIGHT_GIT_URL "https://github.com" "encounter/dusklight.git")
+string(CONCAT DUSKLIGHT_GIT_URL "https://github.com" "/encounter/dusklight.git")
 
 include(FetchContent)
 FetchContent_Declare(

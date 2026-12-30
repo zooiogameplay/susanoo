@@ -15,6 +15,7 @@
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_dvd_thread.h"
 #include "JSystem/JKernel/JKRHeap.h"
+#include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
@@ -97,8 +98,7 @@ static void* ReadFileToGameHeap(const char* filepath) {
         return nullptr;
     }
 
-    // Usa a Heap oficial do jogo alinhada em 32 bytes para evitar crash na GPU GX
-    void* buffer = JKRHeap::alloc(static_cast<size_t>(size), 32, mDoExt_getGameHeap());
+    void* buffer = JKRHeap::alloc(static_cast<u32>(size), 32, mDoExt_getGameHeap());
     if (buffer) {
         std::fread(buffer, 1, static_cast<size_t>(size), f);
     }
@@ -150,7 +150,6 @@ static void InitSusanooResources() {
         return;
     }
 
-    // Muda para a GameHeap antes de criar o modelo J3D
     JKRHeap* oldHeap = mDoExt_setCurrentHeap(mDoExt_getGameHeap());
 
     J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x00000000);
@@ -313,8 +312,8 @@ static void UpdateFlightAndControls(daAlink_c* link) {
             link->speed.y = 0.0f;
         }
 
-float stickX = mDoCPd_c::getStickX(PAD_1);
-float stickY = mDoCPd_c::getStickY(PAD_1);
+        float stickX = mDoCPd_c::getStickX(PAD_1);
+        float stickY = mDoCPd_c::getStickY(PAD_1);
 float stickMag = mDoCPd_c::getStickValue(PAD_1);
 if (stickMag > 0.1f) {
 s16 camAngleY = fopCamM_GetAngleY(dComIfGp_getCamera(0));

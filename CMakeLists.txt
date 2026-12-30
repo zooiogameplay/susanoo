@@ -4,7 +4,16 @@ project(susanoo CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_subdirectory(dusklight)
+set(DUSKLIGHT_VERSION "v2.0.4")
+
+include(FetchContent)
+FetchContent_Declare(
+    dusklight
+    GIT_REPOSITORY https://github.com
+    GIT_TAG ${DUSKLIGHT_VERSION}
+    SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dusklight"
+)
+FetchContent_MakeAvailable(dusklight)
 
 add_mod(my_mod
     SOURCES

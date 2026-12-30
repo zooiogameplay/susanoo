@@ -5,12 +5,12 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(DUSKLIGHT_VERSION "v2.0.4")
-set(DUSKLIGHT_REPO "encounter/dusklight.git")
+string(CONCAT DUSKLIGHT_GIT_URL "https://" "https://github.com" "encounter/dusklight.git")
 
 include(FetchContent)
 FetchContent_Declare(
     dusklight
-    GIT_REPOSITORY "https://github.com{DUSKLIGHT_REPO}"
+    GIT_REPOSITORY ${DUSKLIGHT_GIT_URL}
     GIT_TAG ${DUSKLIGHT_VERSION}
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dusklight"
 )
@@ -28,3 +28,4 @@ add_mod(my_mod
     OUTPUT_NAME
         "susanoo.dusk"
 )
+

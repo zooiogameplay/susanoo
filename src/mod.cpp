@@ -31,6 +31,18 @@ DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
 // ==========================================
+// GRAVADOR INSTANTÂNEO DE DIAGNÓSTICO
+// ==========================================
+static void TraceCrashStep(const char* step) {
+    std::FILE* f = std::fopen("susanoo_debug.txt", "a");
+    if (f) {
+        std::fprintf(f, "%s\n", step);
+        std::fflush(f);
+        std::fclose(f);
+    }
+}
+
+// ==========================================
 // ESTADOS E CONFIGURAÇÕES DO SUSANOO
 // ==========================================
 enum CombatStyle {
@@ -77,7 +89,6 @@ static int g_jntHandR = -1;
 static int g_jntWeaponL = -1;
 static int g_jntBackbone2 = -1;
 
-// Hitboxes nos ossos devidamente inicializadas com Status
 static dCcD_Stts g_hitboxStts;
 static dCcD_Sph g_boneHitboxes[5];
 static bool g_hitboxesInitialized = false;
@@ -141,28 +152,28 @@ static int FindJointIndex(J3DModelData* modelData, const char* jointName) {
 static void InitSusanooResources(daAlink_c* link) {
     if (g_resourcesLoaded) return;
 
+    std::FILE* clearFile = std::fopen("susanoo_debug.txt", "w");
+    if (clearFile) std::fclose(clearFile);
+
+    TraceCrashStep("1. Iniciando carregamento dos arquivos...");
+
     void* bmdData = LoadModFileToRam("susanoo.bmd");
     void* bckData = LoadModFileToRam("parnoar.bck");
     void* swdData = LoadModFileToRam("al_swm.bmd");
 
     if (!bmdData) {
-        mods::log::error("susanoo.bmd nao encontrado em susanoo_res/");
+        TraceCrashStep("ERRO: susanoo.bmd nao encontrado.");
         g_resourcesLoaded = true;
         return;
     }
 
     JKRHeap* oldHeap = mDoExt_setCurrentHeap(mDoExt_getGameHeap());
 
-    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x11000084);
-    if (!modelData) {
-        modelData = J3DModelLoaderDataBase::load(bmdData, 0x00000000);
-    }
-
+    TraceCrashStep("2. Lendo susanoo.bmd via J3DModelLoaderDataBase...");
+    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x00000000);
     if (modelData) {
-        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x80000, 0x11000084);
-        if (!g_susanooModel) {
-            g_susanooModel = mDoExt_J3DModel__create(modelData, 0x00000000, 0x00000000);
-        }
+        TraceCrashStep("3. Criando J3DModel do Susanoo...");
+        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x00000000, 0x00000000);
 
         g_jntHead      = FindJointIndex(modelData, "head");
         g_jntHandL     = FindJointIndex(modelData, "handL");
@@ -171,6 +182,7 @@ static void InitSusanooResources(daAlink_c* link) {
         g_jntBackbone2 = FindJointIndex(modelData, "backbone2");
 
         if (bckData) {
+            TraceCrashStep("4. Lendo animacao parnoar.bck...");
             J3DAnmTransform* anmTrans = static_cast<J3DAnmTransform*>(J3DAnmLoaderDataBase::load(bckData));
             if (anmTrans) {
                 g_bckLoaded = g_parnoarBck.init(anmTrans, TRUE, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
@@ -179,18 +191,14 @@ static void InitSusanooResources(daAlink_c* link) {
     }
 
     if (swdData) {
-        J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x11000084);
-        if (!swordData) {
-            swordData = J3DModelLoaderDataBase::load(swdData, 0x00000000);
-        }
+        TraceCrashStep("5. Lendo espada al_swm.bmd...");
+        J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x00000000);
         if (swordData) {
-            g_swordModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
-            if (!g_swordModel) {
-                g_swordModel = mDoExt_J3DModel__create(swordData, 0x00000000, 0x00000000);
-            }
+            g_swordModel = mDoExt_J3DModel__create(swordData, 0x00000000, 0x00000000);
         }
     }
 
+    TraceCrashStep("6. Inicializando hitboxes...");
     g_hitboxStts.Init(0xFF, 0xFF, link);
     for (int i = 0; i < 5; i++) {
         g_boneHitboxes[i].SetStts(&g_hitboxStts);
@@ -203,7 +211,8 @@ static void InitSusanooResources(daAlink_c* link) {
 
     mDoExt_setCurrentHeap(oldHeap);
     g_resourcesLoaded = true;
-    mods::log::info("Susanoo pronto! Segure A por 2 segundos (sem mira e sem segurar nada) para ativar/desativar.");
+    TraceCrashStep("7. Carregamento concluido! Segure A por 2s para ativar.");
+    mods::log::info("Susanoo pronto! Segure A por 2 segundos (sem mira e sem segurar nada).");
 }
 
 // ==========================================
@@ -221,9 +230,11 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     g_firstDrawLogged = false;
 
     if (g_isTransformed) {
-        mods::log::info("Step A: Susanoo ATIVADO!");
+        TraceCrashStep("8. Susanoo ATIVADO ao segurar A!");
+        mods::log::info("Susanoo ATIVADO!");
     } else {
         link->gravity = -3.4f;
+        TraceCrashStep("8. Susanoo DESATIVADO ao segurar A!");
         mods::log::info("Susanoo DESATIVADO!");
     }
 }
@@ -232,17 +243,12 @@ static void CheckTransformationShortcuts(daAlink_c* link) {
     u32 trig = mDoCPd_c::getTrig(PAD_1);
     u32 hold = mDoCPd_c::getHold(PAD_1);
 
-    // Condicoes de seguranca para nao atrapalhar Tecnicas Secretas ou acoes do jogo:
-    // 1. Sem mira travada (mTargetedActor == nullptr e L nao pressionado)
-    // 2. Sem segurar objetos/caixas (mGrabItemAcKeep.getActor() == nullptr)
-    // 3. Sem estar em dialogo/evento (dComIfGp_event_runCheck() == false)
     bool hasLockOn = (link->mTargetedActor != nullptr) || ((hold & PAD_TRIGGER_L) != 0);
     bool isHoldingSomething = (link->mGrabItemAcKeep.getActor() != nullptr);
     bool inEvent = dComIfGp_event_runCheck();
 
     if (mDoCPd_c::getHoldA(PAD_1) && !hasLockOn && !isHoldingSomething && !inEvent) {
         g_transformHoldFrames++;
-        // 60 frames a 30 FPS = 2.0 segundos exatos
         if (g_transformHoldFrames >= 60 && !g_transformToggledThisHold) {
             g_transformToggledThisHold = true;
             ToggleTransformation(link, !g_isTransformed);
@@ -253,7 +259,6 @@ static void CheckTransformationShortcuts(daAlink_c* link) {
         g_transformToggledThisHold = false;
     }
 
-    // R + D-Pad Esquerda troca entre Puppet Zelda e Death Sword enquanto transformado
     if (g_isTransformed && (hold & PAD_TRIGGER_R) && (trig & PAD_BUTTON_LEFT)) {
         g_currentStyle = (g_currentStyle == STYLE_PUPPET_ZELDA) ? STYLE_DEATH_SWORD : STYLE_PUPPET_ZELDA;
         mods::log::info("Estilo alternado!");
@@ -289,7 +294,7 @@ static void CastPuppetZeldaOrb(daAlink_c* link) {
 static void ExecuteDeathSwordDash(daAlink_c* link) {
     fopAc_ac_c* target = link->mTargetedActor;
     if (target != nullptr) {
-        s16 angleY = cLib_targetAngleY(&link->current.pos, &target->current.pos);
+s16 angleY = cLib_targetAngleY(&link->current.pos, &target->current.pos);
 link->shape_angle.y = angleY;
 link->current.angle.y = angleY;
 if (g_isFlying) {
@@ -313,7 +318,7 @@ basePos.set(mtx[0][3], mtx[1][3], mtx[2][3]);
 }
 for (int side = -1; side <= 1; side += 2) {
 csXyz angle = link->shape_angle;
-        angle.y += (s16)(side * 0x0700);
+angle.y += static_cast(side * 0x0700);
 fopAcM_create(0x0124, 0x00000001, &basePos, fopAcM_GetRoomNo(link), &angle, nullptr, -1);
 }
 }
@@ -326,7 +331,6 @@ u32 hold = mDoCPd_c::getHold(PAD_1);
 if (trig & PAD_BUTTON_RIGHT) {
 g_colorIndex = (g_colorIndex + 1) % 6;
 }
-// Segurar A por 0.75s (23 frames) inicia o voo enquanto transformado
 if (mDoCPd_c::getHoldA(PAD_1)) {
 g_aHoldFrames++;
 if (g_aHoldFrames == 23 && !g_isFlying) {
@@ -394,7 +398,7 @@ if (!g_susanooModel) return;
 float target = g_isTransformed ? TARGET_ALPHA : 0.0f;
 cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
-if (!g_firstDrawLogged) mods::log::info("Step B: Calculando matrizes do Susanoo...");
+if (!g_firstDrawLogged) TraceCrashStep("9. Calculando matrizes e ossos do Susanoo...");
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
 cXyz basePos = link->current.pos;
@@ -462,12 +466,13 @@ UpdateSusanooModelAndHitboxes(link);
 }
 static void on_link_draw_post(ModContext*, void*, void*, void*) {
 if (g_currentAlpha > 0.01f) {
-if (!g_firstDrawLogged) mods::log::info("Step C: Desenhando Susanoo na tela...");
+if (!g_firstDrawLogged) TraceCrashStep("10. Chamando dComIfGd_setList e DrawGhostModel(susanoo)...");
 dComIfGd_setList();
 DrawGhostModel(g_susanooModel);
+if (!g_firstDrawLogged) TraceCrashStep("11. Chamando DrawGhostModel(espada)...");
 DrawGhostModel(g_swordModel);
 if (!g_firstDrawLogged) {
-mods::log::info("Step D: Desenho concluido com sucesso!");
+TraceCrashStep("12. SUCESSO TOTAL NO DESENHO!");
 g_firstDrawLogged = true;
 }
 }
@@ -477,7 +482,7 @@ g_firstDrawLogged = true;
 // ==========================================
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    mods::hook::add_post<LinkExecute>(on_link_execute_post);
+mods::hook::add_post<LinkExecute>(on_link_execute_post);
     mods::hook::add_post<LinkDraw>(on_link_draw_post);
 mods::log::info("Armadura Espiritual de Almas (Susanoo) inicializada!");
 return MOD_OK;

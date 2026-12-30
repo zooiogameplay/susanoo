@@ -14,12 +14,12 @@
 #include "m_Do/m_Do_controller_pad.h"
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_dvd_thread.h"
+#include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 DEFINE_MOD();
@@ -45,14 +45,12 @@ static bool g_isTransformed = false;
 static bool g_isFlying = false;
 static CombatStyle g_currentStyle = STYLE_PUPPET_ZELDA;
 
-// Contadores (30 FPS no TP: 0.75s = 23 frames | 0.5s = 15 frames | 1.0s = 30 frames)
 static int g_hitCounter = 0;
 static int g_lastDamageTimer = 0;
 static int g_aHoldFrames = 0;
 static int g_bHoldFrames = 0;
 static bool g_bActionFired = false;
 
-// Visual: 60% de opacidade e Presets de Cor (D-Pad Direita)
 static int g_colorIndex = 0;
 static const float g_colorPresets[6][3] = {
     { 0.25f, 0.65f, 1.00f }, // 0: Azul Espectral
@@ -67,12 +65,12 @@ static float g_currentAlpha = 0.0f;
 static constexpr float TARGET_ALPHA = 0.60f;
 static constexpr float SUSANOO_SCALE = 7.0f;
 
-// Modelos, Animações e Ossos
 static J3DModel* g_susanooModel = nullptr;
 static J3DModel* g_swordModel = nullptr;
 static mDoExt_bckAnm g_parnoarBck;
 static bool g_bckLoaded = false;
 static bool g_resourcesLoaded = false;
+static bool g_firstDrawLogged = false;
 
 static int g_jntHead = -1;
 static int g_jntHandL = -1;
@@ -80,14 +78,13 @@ static int g_jntHandR = -1;
 static int g_jntWeaponL = -1;
 static int g_jntBackbone2 = -1;
 
-// Hitboxes nos ossos do Susanoo
 static dCcD_Sph g_boneHitboxes[5];
 static bool g_hitboxActive = false;
 
 // ==========================================
-// CARREGAMENTO DIRETO NA RAM (DISCO + VFS)
+// CARREGAMENTO NA HEAP OFICIAL DO JOGO (32-BYTE ALIGNED)
 // ==========================================
-static void* ReadRawFileFromDisk(const char* filepath) {
+static void* ReadFileToGameHeap(const char* filepath) {
     std::FILE* f = std::fopen(filepath, "rb");
     if (!f) return nullptr;
 
@@ -100,7 +97,8 @@ static void* ReadRawFileFromDisk(const char* filepath) {
         return nullptr;
     }
 
-    void* buffer = std::malloc(static_cast<size_t>(size) + 64);
+    // Usa a Heap oficial do jogo alinhada em 32 bytes para evitar crash na GPU GX
+    void* buffer = JKRHeap::alloc(static_cast<size_t>(size), 32, mDoExt_getGameHeap());
     if (buffer) {
         std::fread(buffer, 1, static_cast<size_t>(size), f);
     }
@@ -119,19 +117,10 @@ static void* LoadModFileToRam(const char* filename) {
 
     for (const char* prefix : diskPrefixes) {
         std::snprintf(fullPath, sizeof(fullPath), "%s%s", prefix, filename);
-        if (void* ptr = ReadRawFileFromDisk(fullPath)) {
+        if (void* ptr = ReadFileToGameHeap(fullPath)) {
             return ptr;
         }
     }
-
-    mDoDvdThd_toMainRam_c* dvdCmd = mDoDvdThd_toMainRam_c::create(filename, 0, nullptr);
-    if (dvdCmd) {
-        while (!dvdCmd->sync()) {}
-        void* ptr = dvdCmd->getMemAddress();
-        delete dvdCmd;
-        if (ptr != nullptr) return ptr;
-    }
-
     return nullptr;
 }
 
@@ -156,19 +145,17 @@ static void InitSusanooResources() {
     void* swdData = LoadModFileToRam("al_swm.bmd");
 
     if (!bmdData) {
-        mods::log::error("Coloque susanoo.bmd, parnoar.bck e al_swm.bmd na pasta 'susanoo_res/' ao lado do Dusklight.exe!");
+        mods::log::error("susanoo.bmd nao encontrado em susanoo_res/");
         g_resourcesLoaded = true;
         return;
     }
 
-    mods::log::info("Step 1: Carregando J3DModelData do susanoo.bmd...");
+    // Muda para a GameHeap antes de criar o modelo J3D
+    JKRHeap* oldHeap = mDoExt_setCurrentHeap(mDoExt_getGameHeap());
+
     J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdData, 0x00000000);
     if (modelData) {
-        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x80000, 0x11000084);
-        if (!g_susanooModel) {
-            g_susanooModel = mDoExt_J3DModel__create(modelData, 0x00000000, 0x00000000);
-        }
-
+        g_susanooModel = mDoExt_J3DModel__create(modelData, 0x00000000, 0x00000000);
         g_jntHead      = FindJointIndex(modelData, "head");
         g_jntHandL     = FindJointIndex(modelData, "handL");
         g_jntHandR     = FindJointIndex(modelData, "handR");
@@ -184,22 +171,19 @@ static void InitSusanooResources() {
     }
 
     if (swdData) {
-        mods::log::info("Step 2: Carregando J3DModelData do al_swm.bmd...");
         J3DModelData* swordData = J3DModelLoaderDataBase::load(swdData, 0x00000000);
         if (swordData) {
-            g_swordModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
-            if (!g_swordModel) {
-                g_swordModel = mDoExt_J3DModel__create(swordData, 0x00000000, 0x00000000);
-            }
+            g_swordModel = mDoExt_J3DModel__create(swordData, 0x00000000, 0x00000000);
         }
     }
 
+    mDoExt_setCurrentHeap(oldHeap);
     g_resourcesLoaded = true;
-    mods::log::info("Step 3: Susanoo pronto! Use L + D-Pad Cima para ativar/desativar.");
+    mods::log::info("Susanoo carregado na GameHeap! Use L + D-Pad Cima para ativar.");
 }
 
 // ==========================================
-// ATIVAÇÃO / DESATIVAÇÃO SEGURA (SEM CRASH)
+// ATIVAÇÃO / DESATIVAÇÃO
 // ==========================================
 static void ToggleTransformation(daAlink_c* link, bool enable) {
     if (g_isTransformed == enable) return;
@@ -210,9 +194,10 @@ static void ToggleTransformation(daAlink_c* link, bool enable) {
     g_aHoldFrames = 0;
     g_bHoldFrames = 0;
     g_hitboxActive = false;
+    g_firstDrawLogged = false;
 
     if (g_isTransformed) {
-        mods::log::info("Susanoo ATIVADO!");
+        mods::log::info("Step A: Susanoo ATIVADO!");
     } else {
         link->gravity = -3.4f;
         mods::log::info("Susanoo DESATIVADO!");
@@ -237,7 +222,7 @@ static void CheckTransformationShortcuts(daAlink_c* link) {
 }
 
 // ==========================================
-// GOLPES DOS ESTILOS (PUPPET ZELDA & DEATH SWORD)
+// GOLPES DOS ESTILOS
 // ==========================================
 static void CastPuppetZeldaTriangle(daAlink_c* link) {
     cXyz targetPos = link->current.pos;
@@ -294,7 +279,7 @@ static void CastDeathSwordOrbs(daAlink_c* link) {
 }
 
 // ==========================================
-// VOO LIVRE (A POR 0.75s), ALTITUDE NO D-PAD E COR
+// VOO LIVRE E CONTROLES
 // ==========================================
 static void UpdateFlightAndControls(daAlink_c* link) {
     u32 trig = mDoCPd_c::getTrig(PAD_1);
@@ -304,27 +289,30 @@ static void UpdateFlightAndControls(daAlink_c* link) {
         g_colorIndex = (g_colorIndex + 1) % 6;
     }
 
-if (mDoCPd_c::getHoldA(PAD_1)) {
-g_aHoldFrames++;
-if (g_aHoldFrames == 23 && !g_isFlying) {
-g_isFlying = true;
-link->speed.y = 48.0f;
-}
-} else {
-g_aHoldFrames = 0;
-}
-if (g_isFlying) {
-link->gravity = 0.0f;
-if (g_bckLoaded) {
-g_parnoarBck.play();
-}
-if (!(hold & PAD_TRIGGER_L) && (hold & PAD_BUTTON_LEFT)) {
-link->speed.y = 30.0f;
-} else if (hold & PAD_BUTTON_DOWN) {
-link->speed.y = -30.0f;
-} else {
-link->speed.y = 0.0f;
-}
+    if (mDoCPd_c::getHoldA(PAD_1)) {
+        g_aHoldFrames++;
+        if (g_aHoldFrames == 23 && !g_isFlying) {
+            g_isFlying = true;
+            link->speed.y = 48.0f;
+        }
+    } else {
+        g_aHoldFrames = 0;
+    }
+
+    if (g_isFlying) {
+        link->gravity = 0.0f;
+        if (g_bckLoaded) {
+            g_parnoarBck.play();
+        }
+
+        if (!(hold & PAD_TRIGGER_L) && (hold & PAD_BUTTON_LEFT)) {
+            link->speed.y = 30.0f;
+        } else if (hold & PAD_BUTTON_DOWN) {
+            link->speed.y = -30.0f;
+        } else {
+            link->speed.y = 0.0f;
+        }
+
 float stickX = mDoCPd_c::getStickX(PAD_1);
 float stickY = mDoCPd_c::getStickY(PAD_1);
 float stickMag = mDoCPd_c::getStickValue(PAD_1);
@@ -364,13 +352,14 @@ g_bActionFired = false;
 }
 }
 // ==========================================
-// ATUALIZAÇÃO DOS OSSOS, HITBOXES E LINK NA CABEÇA
+// ATUALIZAÇÃO DOS OSSOS E MATRIZES
 // ==========================================
 static void UpdateSusanooModelAndHitboxes(daAlink_c* link) {
 if (!g_susanooModel) return;
 float target = g_isTransformed ? TARGET_ALPHA : 0.0f;
 cLib_addCalc(&g_currentAlpha, target, 0.25f, 0.08f, 0.01f);
 if (g_currentAlpha <= 0.01f) return;
+if (!g_firstDrawLogged) mods::log::info("Step B: Calculando matrizes do Susanoo...");
 cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
 g_susanooModel->setBaseScale(scale);
 cXyz basePos = link->current.pos;
@@ -402,29 +391,12 @@ dComIfG_Ccsp()->Set(&g_boneHitboxes[i]);
 }
 }
 // ==========================================
-// RENDERIZAÇÃO SEGURA COM COR E 60% OPACIDADE
+// RENDERIZAÇÃO SEGURA
 // ==========================================
 static void DrawGhostModel(J3DModel* model) {
 if (!model || g_currentAlpha <= 0.01f) return;
-J3DModelData* modelData = model->getModelData();
-if (!modelData) return;
-GXColorS10 tevColor;
-tevColor.r = (s16)(g_colorPresets[g_colorIndex][0] * 255.0f);
-tevColor.g = (s16)(g_colorPresets[g_colorIndex][1] * 255.0f);
-tevColor.b = (s16)(g_colorPresets[g_colorIndex][2] * 255.0f);
-tevColor.a = (s16)(g_currentAlpha * 255.0f);
-u16 matNum = modelData->getMaterialNum();
-for (u16 i = 0; i < matNum; i++) {
-J3DMaterial* mat = modelData->getMaterialNodePointer(i);
-if (mat) {
-J3DTevBlock* tev = mat->getTevBlock();
-if (tev) {
-tev->setTevColor(0, tevColor);
-}
-}
-}
 j3dSys.setViewMtx(dComIfGd_getViewRotMtx());
-mDoExt_modelEntryDL(model);
+mDoExt_modelUpdateDL(model);
 }
 // ==========================================
 // HOOKS PRINCIPAIS DO JOGO
@@ -457,9 +429,13 @@ UpdateSusanooModelAndHitboxes(link);
 }
 static void on_link_draw_post(ModContext*, void*, void*, void*) {
 if (g_currentAlpha > 0.01f) {
-dComIfGd_setList();
+if (!g_firstDrawLogged) mods::log::info("Step C: Desenhando Susanoo na tela...");
 DrawGhostModel(g_susanooModel);
 DrawGhostModel(g_swordModel);
+if (!g_firstDrawLogged) {
+mods::log::info("Step D: Desenho concluido com sucesso!");
+g_firstDrawLogged = true;
+}
 }
 }
 // ==========================================

@@ -21,7 +21,15 @@ FetchContent_Declare(
     GIT_TAG main
     GIT_SHALLOW TRUE
 )
-FetchContent_MakeAvailable(dusklight)
+
+FetchContent_GetProperties(dusklight)
+if(NOT dusklight_POPULATED)
+    FetchContent_Populate(dusklight)
+endif()
+
+# Inclui apenas o SDK de mods (sem compilar os 2226 arquivos do jogo)
+set(DUSKLIGHT_DIR "${dusklight_SOURCE_DIR}")
+include(${dusklight_SOURCE_DIR}/cmake/ModSDK.cmake)
 
 configure_file(mod.json.in ${CMAKE_CURRENT_BINARY_DIR}/mod.json @ONLY NEWLINE_STYLE LF)
 

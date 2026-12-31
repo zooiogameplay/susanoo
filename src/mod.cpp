@@ -38,6 +38,7 @@ static bool g_susanooActive = false;
 static int g_holdACounter = 0;
 static bool g_toggledThisHold = false;
 static bool g_resLoaded = false;
+static bool g_loggedError = false;
 
 static J3DModel* g_susanooModel = nullptr;
 static J3DModel* g_swordLeftModel = nullptr;
@@ -65,6 +66,10 @@ static bool initSusanooResources() {
 
     int phase = dComIfG_setObjectRes(ARC_NAME, (u8)0, nullptr);
     if (phase != cPhs_COMPLEATE_e) {
+        if (phase == cPhs_ERROR_e && !g_loggedError) {
+            mods::log::error("Susanoo ERRO: Nao foi possivel encontrar Object/Susanoo.arc!");
+            g_loggedError = true;
+        }
         return false;
     }
 
@@ -73,6 +78,12 @@ static bool initSusanooResources() {
     J3DAnmTransform* bckData = (J3DAnmTransform*)dComIfG_getObjectRes(ARC_NAME, FLOAT_BCK);
 
     if (!susanooData || !swordData || !bckData) {
+        if (!g_loggedError) {
+            if (!susanooData) mods::log::error("Susanoo ERRO: susanoo.bmd nao encontrado no .arc!");
+            if (!swordData) mods::log::error("Susanoo ERRO: al_swm.bmd nao encontrado no .arc!");
+            if (!bckData) mods::log::error("Susanoo ERRO: parnoar.bck nao encontrado no .arc!");
+            g_loggedError = true;
+        }
         return false;
     }
 
@@ -81,6 +92,10 @@ static bool initSusanooResources() {
     g_swordRightModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
 
     if (!g_susanooModel || !g_swordLeftModel || !g_swordRightModel) {
+        if (!g_loggedError) {
+            mods::log::error("Susanoo ERRO: Falha ao criar J3DModel na memoria!");
+            g_loggedError = true;
+        }
         return false;
     }
 
@@ -92,7 +107,7 @@ static bool initSusanooResources() {
     g_weaponRJointIdx = findJointIndex(susanooData, "weaponR");
 
     g_resLoaded = true;
-    mods::log::info("Susanoo resources loaded successfully!");
+    mods::log::info("Susanoo: Todos os modelos e animacoes carregados com sucesso!");
     return true;
 }
 
@@ -100,25 +115,27 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
     daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
     if (!link) return;
 
-    // Verifica se o botão A está sendo segurado
-    bool holdingA = (mDoCPd_c::getHold(PAD_1) & PAD_BUTTON_A) != 0;
+    // Verifica o botão A em qualquer porta de controle ativa ou no estado do Link
+    bool holdingA = ((mDoCPd_c::getHold(PAD_1) | mDoCPd_c::getHold(PAD_2)) & PAD_BUTTON_A) != 0;
 
     if (holdingA) {
+        if (g_holdACounter == 1) {
+            mods::log::info("Susanoo: Segurando botao A...");
+        }
         if (g_holdACounter < HOLD_A_FRAMES_REQUIRED) {
             g_holdACounter++;
         }
-        // Quando atinge 2 segundos (60 frames), ativa/desativa uma única vez e mantém o estado
         if (g_holdACounter >= HOLD_A_FRAMES_REQUIRED && !g_toggledThisHold) {
             g_susanooActive = !g_susanooActive;
             g_toggledThisHold = true;
+            g_loggedError = false;
             if (g_susanooActive) {
-                mods::log::info("Susanoo ATIVADO");
+                mods::log::info("Susanoo: ATIVADO! Carregando arquivos...");
             } else {
-                mods::log::info("Susanoo DESATIVADO");
+                mods::log::info("Susanoo: DESATIVADO!");
             }
         }
     } else {
-        // Ao soltar o botão A, libera para poder ativar/desativar na próxima vez que segurar por 2s
         g_holdACounter = 0;
         g_toggledThisHold = false;
     }
@@ -191,6 +208,8 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
 
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
+    mods::log::info("Susanoo: Iniciando mod_initialize...");
+
     ModResult resExec = mods::hook::add_post<LinkExecute>(on_link_execute_post);
     if (resExec != MOD_OK) {
         mods::log::error("Susanoo: falha ao instalar hook em daAlink_c::execute");
@@ -223,4 +242,3 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
     return MOD_OK;
 }
 }
-

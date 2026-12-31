@@ -9,8 +9,6 @@
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_mtx.h"
 #include "m_Do/m_Do_controller_pad.h"
-#include "JSystem/JKernel/JKRHeap.h"
-#include "JSystem/JKernel/JKRArchive.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
@@ -26,10 +24,6 @@ IMPORT_SERVICE(ResourceService, svc_resource);
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
-static const char* SUSANOO_BMD = "susanoo.bmd";
-static const char* SWORD_BMD = "al_swm.bmd";
-static const char* FLOAT_BCK = "parnoar.bck";
-
 static const float SUSANOO_SCALE = 7.0f;
 static const int HOLD_A_FRAMES_REQUIRED = 60;
 
@@ -39,8 +33,9 @@ static bool g_toggledThisHold = false;
 static bool g_resLoaded = false;
 static bool g_loggedError = false;
 
-static ResourceBuffer g_arcBuffer = RESOURCE_BUFFER_INIT;
-static JKRArchive* g_memArchive = nullptr;
+static ResourceBuffer g_susanooBuf = RESOURCE_BUFFER_INIT;
+static ResourceBuffer g_swordBuf = RESOURCE_BUFFER_INIT;
+static ResourceBuffer g_bckBuf = RESOURCE_BUFFER_INIT;
 
 static J3DModel* g_susanooModel = nullptr;
 static J3DModel* g_swordLeftModel = nullptr;
@@ -62,79 +57,44 @@ static u16 findJointIndex(J3DModelData* modelData, const char* jointName) {
     return 0xFFFF;
 }
 
+static bool loadFileFromBundle(const char* filename, ResourceBuffer* outBuf) {
+    if (outBuf->data != nullptr) return true;
+
+    const char* prefixes[] = {"Object/", "object/", "res/Object/", "res/object/", ""};
+    char fullPath[128];
+
+    for (const char* prefix : prefixes) {
+        std::snprintf(fullPath, sizeof(fullPath), "%s%s", prefix, filename);
+        if (svc_resource->file_exists(mod_ctx, fullPath)) {
+            ModResult res = svc_resource->load(mod_ctx, fullPath, outBuf);
+            if (res == MOD_OK && outBuf->data != nullptr) {
+                mods::log::info("Susanoo: Carregado {} ({} bytes)", fullPath, outBuf->size);
+                return true;
+            }
+        }
+    }
+
+    mods::log::error("Susanoo ERRO: Nao encontrou o arquivo '{}' dentro de res/ no .dusk!", filename);
+    return false;
+}
+
 static bool initSusanooResources() {
     if (g_susanooModel != nullptr) return true;
 
-    // 1. Procura o .arc em qualquer variação de maiúscula/minúscula dentro de res/ do .dusk
-    if (g_arcBuffer.data == nullptr) {
-        const char* candidates[] = {
-            "Object/Susanoo.arc",
-            "object/Susanoo.arc",
-            "Object/susanoo.arc",
-            "object/susanoo.arc",
-            "Susanoo.arc",
-            "susanoo.arc"
-        };
+    // 1. Carrega os 3 arquivos diretamente de dentro do .dusk
+    bool ok1 = loadFileFromBundle("susanoo.bmd", &g_susanooBuf);
+    bool ok2 = loadFileFromBundle("al_swm.bmd", &g_swordBuf);
+    bool ok3 = loadFileFromBundle("parnoar.bck", &g_bckBuf);
 
-        const char* foundPath = nullptr;
-        for (const char* path : candidates) {
-            if (svc_resource->file_exists(mod_ctx, path)) {
-                foundPath = path;
-                break;
-            }
-        }
-
-        if (!foundPath) {
-            if (!g_loggedError) {
-                mods::log::error("Susanoo ERRO: Nenhum Susanoo.arc encontrado dentro de res/ no .dusk!");
-                g_loggedError = true;
-            }
-            return false;
-        }
-
-        ModResult res = svc_resource->load(mod_ctx, foundPath, &g_arcBuffer);
-        if (res != MOD_OK || g_arcBuffer.data == nullptr) {
-            if (!g_loggedError) {
-                mods::log::error("Susanoo ERRO: Falha ao ler {} (res={})", foundPath, (int)res);
-                g_loggedError = true;
-            }
-            return false;
-        }
-        mods::log::info("Susanoo: Arquivo {} carregado ({} bytes)!", foundPath, g_arcBuffer.size);
-    }
-
-    // 2. Monta o arquivo .arc na memória
-    if (g_memArchive == nullptr) {
-        g_memArchive = JKRArchive::mount(
-            g_arcBuffer.data, JKRHeap::getCurrentHeap(), JKRArchive::MOUNT_DIRECTION_HEAD);
-        if (g_memArchive == nullptr) {
-            if (!g_loggedError) {
-                mods::log::error("Susanoo ERRO: Falha ao montar JKRArchive!");
-                g_loggedError = true;
-            }
-            return false;
-        }
-    }
-
-    // 3. Extrai os ponteiros brutos dos 3 arquivos internos do .arc
-    void* rawSusanoo = g_memArchive->getResource(SUSANOO_BMD);
-    void* rawSword = g_memArchive->getResource(SWORD_BMD);
-    void* rawBck = g_memArchive->getResource(FLOAT_BCK);
-
-    if (!rawSusanoo || !rawSword || !rawBck) {
-        if (!g_loggedError) {
-            if (!rawSusanoo) mods::log::error("Susanoo ERRO: susanoo.bmd nao encontrado dentro do Susanoo.arc!");
-            if (!rawSword) mods::log::error("Susanoo ERRO: al_swm.bmd nao encontrado dentro do Susanoo.arc!");
-            if (!rawBck) mods::log::error("Susanoo ERRO: parnoar.bck nao encontrado dentro do Susanoo.arc!");
-            g_loggedError = true;
-        }
+    if (!ok1 || !ok2 || !ok3) {
+        g_loggedError = true;
         return false;
     }
 
-    // 4. Converte os dados binários em J3DModelData e J3DAnmTransform
-    J3DModelData* susanooData = J3DModelLoaderDataBase::load(rawSusanoo, 0x240000);
-    J3DModelData* swordData = J3DModelLoaderDataBase::load(rawSword, 0x240000);
-    J3DAnmTransform* bckData = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(rawBck);
+    // 2. Converte os dados binários em J3DModelData e J3DAnmTransform
+    J3DModelData* susanooData = J3DModelLoaderDataBase::load(g_susanooBuf.data, 0x240000);
+    J3DModelData* swordData = J3DModelLoaderDataBase::load(g_swordBuf.data, 0x240000);
+    J3DAnmTransform* bckData = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(g_bckBuf.data);
 
     if (!susanooData || !swordData || !bckData) {
         if (!g_loggedError) {
@@ -144,7 +104,7 @@ static bool initSusanooResources() {
         return false;
     }
 
-    // 5. Cria os modelos 3D na memória do jogo
+    // 3. Cria os modelos 3D na memória do jogo
     g_susanooModel = mDoExt_J3DModel__create(susanooData, 0x80000, 0x11000084);
     g_swordLeftModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
     g_swordRightModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
@@ -287,14 +247,10 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
         delete g_floatAnm;
         g_floatAnm = nullptr;
     }
-    if (g_memArchive) {
-        g_memArchive->unmount();
-        g_memArchive = nullptr;
-    }
-if (g_arcBuffer.data != nullptr) {
-svc_resource->free(mod_ctx, &g_arcBuffer);
-}
-g_resLoaded = false;
-return MOD_OK;
+    if (g_susanooBuf.data) svc_resource->free(mod_ctx, &g_susanooBuf);
+    if (g_swordBuf.data) svc_resource->free(mod_ctx, &g_swordBuf);
+    if (g_bckBuf.data) svc_resource->free(mod_ctx, &g_bckBuf);
+    g_resLoaded = false;
+    return MOD_OK;
 }
 }

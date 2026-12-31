@@ -1,6 +1,7 @@
 #include "mods/service.hpp"
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
+#include "mods/svc/resource.h"
 
 // Game & JSystem includes
 #include "d/actor/d_a_alink.h"
@@ -8,6 +9,9 @@
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_mtx.h"
 #include "m_Do/m_Do_controller_pad.h"
+#include "JSystem/JKernel/JKRMemArchive.h"
+#include "JSystem/J3DGraphLoader/J3DModelLoader.h"
+#include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphAnimator/J3DAnimation.h"
 #include <cstring>
@@ -16,13 +20,14 @@ DEFINE_MOD();
 
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
+IMPORT_SERVICE(ResourceService, svc_resource);
 
 // Hooks nas funções de atualização e renderização do Link
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
-// Nomes exatos dos arquivos dentro de res/Object/Susanoo.arc
-static const char* ARC_NAME = "Susanoo";
+// Caminho relativo à pasta res/ dentro do pacote .dusk
+static const char* ARC_BUNDLE_PATH = "Object/Susanoo.arc";
 static const char* SUSANOO_BMD = "susanoo.bmd";
 static const char* SWORD_BMD = "al_swm.bmd";
 static const char* FLOAT_BCK = "parnoar.bck";
@@ -38,9 +43,10 @@ static bool g_susanooActive = false;
 static int g_holdACounter = 0;
 static bool g_toggledThisHold = false;
 static bool g_resLoaded = false;
-static bool g_resRequested = false;
 static bool g_loggedError = false;
-static int g_loadTimer = 0;
+
+static ResourceBuffer g_arcBuffer = RESOURCE_BUFFER_INIT;
+static JKRMemArchive* g_memArchive = nullptr;
 
 static J3DModel* g_susanooModel = nullptr;
 static J3DModel* g_swordLeftModel = nullptr;
@@ -66,38 +72,62 @@ static u16 findJointIndex(J3DModelData* modelData, const char* jointName) {
 static bool initSusanooResources() {
     if (g_susanooModel != nullptr) return true;
 
-    // 1. Solicita o carregamento do Susanoo.arc na fila do jogo uma vez
-    if (!g_resRequested) {
-        int setRes = dComIfG_setObjectRes(ARC_NAME, (u8)0, nullptr);
-        mods::log::info("Susanoo: Solicitado setObjectRes (retorno={})", setRes);
-        g_resRequested = true;
+    // 1. Carrega Object/Susanoo.arc direto de dentro do pacote .dusk na memória
+    if (g_arcBuffer.data == nullptr) {
+        ModResult res = svc_resource->load(mod_ctx, ARC_BUNDLE_PATH, &g_arcBuffer);
+        if (res != MOD_OK || g_arcBuffer.data == nullptr) {
+            if (!g_loggedError) {
+                mods::log::error("Susanoo ERRO: Nao encontrou res/Object/Susanoo.arc dentro do .dusk! (res={})", (int)res);
+                g_loggedError = true;
+            }
+            return false;
+        }
+        mods::log::info("Susanoo: Arquivo Susanoo.arc carregado ({} bytes)!", g_arcBuffer.size);
     }
 
-    // 2. Sincroniza e verifica se o .arc já terminou de carregar na memória
-    int syncPhase = dComIfG_syncObjectRes(ARC_NAME);
-    if (syncPhase != 0) {
-        g_loadTimer++;
-        if (g_loadTimer == 60 && !g_loggedError) {
-            mods::log::error("Susanoo ERRO: Nao achou res/Object/Susanoo.arc! (syncPhase={})", syncPhase);
+    // 2. Monta o arquivo .arc na memória usando JKRMemArchive
+    if (g_memArchive == nullptr) {
+        g_memArchive = new JKRMemArchive();
+        if (!g_memArchive->mount(g_arcBuffer.data, g_arcBuffer.size, JKRMemArchive::MOUNT_DIRECTION_HEAD)) {
+            if (!g_loggedError) {
+                mods::log::error("Susanoo ERRO: Falha ao montar JKRMemArchive (verifique se o .arc nao esta corrompido ou comprimido com Yaz0)!");
+                g_loggedError = true;
+            }
+            delete g_memArchive;
+            g_memArchive = nullptr;
+            return false;
+        }
+    }
+
+    // 3. Extrai os ponteiros brutos dos 3 arquivos internos do .arc
+    void* rawSusanoo = g_memArchive->getResource(SUSANOO_BMD);
+    void* rawSword = g_memArchive->getResource(SWORD_BMD);
+    void* rawBck = g_memArchive->getResource(FLOAT_BCK);
+
+    if (!rawSusanoo || !rawSword || !rawBck) {
+        if (!g_loggedError) {
+            if (!rawSusanoo) mods::log::error("Susanoo ERRO: susanoo.bmd nao encontrado dentro do Susanoo.arc!");
+            if (!rawSword) mods::log::error("Susanoo ERRO: al_swm.bmd nao encontrado dentro do Susanoo.arc!");
+            if (!rawBck) mods::log::error("Susanoo ERRO: parnoar.bck nao encontrado dentro do Susanoo.arc!");
             g_loggedError = true;
         }
         return false;
     }
 
-    J3DModelData* susanooData = (J3DModelData*)dComIfG_getObjectRes(ARC_NAME, SUSANOO_BMD);
-    J3DModelData* swordData = (J3DModelData*)dComIfG_getObjectRes(ARC_NAME, SWORD_BMD);
-    J3DAnmTransform* bckData = (J3DAnmTransform*)dComIfG_getObjectRes(ARC_NAME, FLOAT_BCK);
+    // 4. Converte os dados binários em J3DModelData e J3DAnmTransform
+    J3DModelData* susanooData = J3DModelLoaderDataBase::load(rawSusanoo, 0x240000);
+    J3DModelData* swordData = J3DModelLoaderDataBase::load(rawSword, 0x240000);
+    J3DAnmTransform* bckData = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(rawBck);
 
     if (!susanooData || !swordData || !bckData) {
         if (!g_loggedError) {
-            if (!susanooData) mods::log::error("Susanoo ERRO: susanoo.bmd nao encontrado dentro do Susanoo.arc!");
-            if (!swordData) mods::log::error("Susanoo ERRO: al_swm.bmd nao encontrado dentro do Susanoo.arc!");
-            if (!bckData) mods::log::error("Susanoo ERRO: parnoar.bck nao encontrado dentro do Susanoo.arc!");
+            mods::log::error("Susanoo ERRO: Falha ao converter BMD/BCK via J3DLoader!");
             g_loggedError = true;
         }
         return false;
     }
 
+    // 5. Cria os modelos 3D na memória do jogo
     g_susanooModel = mDoExt_J3DModel__create(susanooData, 0x80000, 0x11000084);
     g_swordLeftModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
     g_swordRightModel = mDoExt_J3DModel__create(swordData, 0x80000, 0x11000084);
@@ -136,7 +166,6 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
             g_susanooActive = !g_susanooActive;
             g_toggledThisHold = true;
             g_loggedError = false;
-            g_loadTimer = 0;
             if (g_susanooActive) {
                 mods::log::info("Susanoo: ATIVADO! Carregando arquivos...");
             } else {
@@ -246,8 +275,15 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
         delete g_floatAnm;
         g_floatAnm = nullptr;
     }
-    g_resLoaded = false;
-    g_resRequested = false;
-    return MOD_OK;
+    if (g_memArchive) {
+        g_memArchive->unmount();
+        delete g_memArchive;
+        g_memArchive = nullptr;
+    }
+    if (g_arcBuffer.data != nullptr) {
+svc_resource->free(mod_ctx, &g_arcBuffer);
+}
+g_resLoaded = false;
+return MOD_OK;
 }
 }

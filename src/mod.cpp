@@ -21,7 +21,7 @@ IMPORT_SERVICE(HookService, svc_hook);
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
-// Nomes exatos dos arquivos dentro de Object/Susanoo.arc
+// Nomes exatos dos arquivos dentro de res/Object/Susanoo.arc
 static const char* ARC_NAME = "Susanoo";
 static const char* SUSANOO_BMD = "susanoo.bmd";
 static const char* SWORD_BMD = "al_swm.bmd";
@@ -38,11 +38,9 @@ static bool g_susanooActive = false;
 static int g_holdACounter = 0;
 static bool g_toggledThisHold = false;
 static bool g_resLoaded = false;
+static bool g_resRequested = false;
 static bool g_loggedError = false;
 static int g_loadTimer = 0;
-
-// Estrutura de fase obrigatória para o gerenciador de recursos do Twilight Princess
-static request_of_phase_process_class g_arcPhase = {};
 
 static J3DModel* g_susanooModel = nullptr;
 static J3DModel* g_swordLeftModel = nullptr;
@@ -68,11 +66,19 @@ static u16 findJointIndex(J3DModelData* modelData, const char* jointName) {
 static bool initSusanooResources() {
     if (g_susanooModel != nullptr) return true;
 
-    int phase = dComIfG_setObjectRes(ARC_NAME, (u8)0, &g_arcPhase);
-    if (phase != cPhs_COMPLEATE_e) {
+    // 1. Solicita o carregamento do Susanoo.arc na fila do jogo uma vez
+    if (!g_resRequested) {
+        int setRes = dComIfG_setObjectRes(ARC_NAME, (u8)0, nullptr);
+        mods::log::info("Susanoo: Solicitado setObjectRes (retorno={})", setRes);
+        g_resRequested = true;
+    }
+
+    // 2. Sincroniza e verifica se o .arc já terminou de carregar na memória
+    int syncPhase = dComIfG_syncObjectRes(ARC_NAME);
+    if (syncPhase != 0) {
         g_loadTimer++;
-        if ((phase == cPhs_ERROR_e || g_loadTimer == 60) && !g_loggedError) {
-            mods::log::error("Susanoo ERRO: Nao achou res/Object/Susanoo.arc! (phase={})", phase);
+        if (g_loadTimer == 60 && !g_loggedError) {
+            mods::log::error("Susanoo ERRO: Nao achou res/Object/Susanoo.arc! (syncPhase={})", syncPhase);
             g_loggedError = true;
         }
         return false;
@@ -241,6 +247,7 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
         g_floatAnm = nullptr;
     }
     g_resLoaded = false;
+    g_resRequested = false;
     return MOD_OK;
 }
 }

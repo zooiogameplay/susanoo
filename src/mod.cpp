@@ -9,7 +9,7 @@
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_mtx.h"
 #include "m_Do/m_Do_controller_pad.h"
-#include "JSystem/JKernel/JKRMemArchive.h"
+#include "JSystem/JKernel/JKRArchive.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
@@ -46,7 +46,7 @@ static bool g_resLoaded = false;
 static bool g_loggedError = false;
 
 static ResourceBuffer g_arcBuffer = RESOURCE_BUFFER_INIT;
-static JKRMemArchive* g_memArchive = nullptr;
+static JKRArchive* g_memArchive = nullptr;
 
 static J3DModel* g_susanooModel = nullptr;
 static J3DModel* g_swordLeftModel = nullptr;
@@ -85,16 +85,15 @@ static bool initSusanooResources() {
         mods::log::info("Susanoo: Arquivo Susanoo.arc carregado ({} bytes)!", g_arcBuffer.size);
     }
 
-    // 2. Monta o arquivo .arc na memória usando JKRMemArchive
+    // 2. Monta o arquivo .arc na memória usando JKRArchive::mount
     if (g_memArchive == nullptr) {
-        g_memArchive = new JKRMemArchive();
-        if (!g_memArchive->mount(g_arcBuffer.data, g_arcBuffer.size, JKRMemArchive::MOUNT_DIRECTION_HEAD)) {
+        g_memArchive = JKRArchive::mount(
+            g_arcBuffer.data, mDoExt_getGameHeap(), JKRArchive::MOUNT_DIRECTION_HEAD);
+        if (g_memArchive == nullptr) {
             if (!g_loggedError) {
-                mods::log::error("Susanoo ERRO: Falha ao montar JKRMemArchive (verifique se o .arc nao esta corrompido ou comprimido com Yaz0)!");
+                mods::log::error("Susanoo ERRO: Falha ao montar JKRArchive (verifique se o .arc nao esta corrompido ou comprimido com Yaz0)!");
                 g_loggedError = true;
             }
-            delete g_memArchive;
-            g_memArchive = nullptr;
             return false;
         }
     }
@@ -277,13 +276,12 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
     }
     if (g_memArchive) {
         g_memArchive->unmount();
-        delete g_memArchive;
         g_memArchive = nullptr;
     }
     if (g_arcBuffer.data != nullptr) {
-svc_resource->free(mod_ctx, &g_arcBuffer);
-}
-g_resLoaded = false;
+        svc_resource->free(mod_ctx, &g_arcBuffer);
+    }
+    g_resLoaded = false;
 return MOD_OK;
 }
 }

@@ -23,23 +23,16 @@ IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
 IMPORT_SERVICE(ResourceService, svc_resource);
 
-// Hooks nas funções de atualização e renderização do Link
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
-// Caminho relativo à pasta res/ dentro do pacote .dusk
-static const char* ARC_BUNDLE_PATH = "Object/Susanoo.arc";
 static const char* SUSANOO_BMD = "susanoo.bmd";
 static const char* SWORD_BMD = "al_swm.bmd";
 static const char* FLOAT_BCK = "parnoar.bck";
 
-// Escala 7x conforme solicitado
 static const float SUSANOO_SCALE = 7.0f;
-
-// 2 segundos a 30 FPS = 60 frames
 static const int HOLD_A_FRAMES_REQUIRED = 60;
 
-// Estado do Susanoo
 static bool g_susanooActive = false;
 static int g_holdACounter = 0;
 static bool g_toggledThisHold = false;
@@ -54,7 +47,6 @@ static J3DModel* g_swordLeftModel = nullptr;
 static J3DModel* g_swordRightModel = nullptr;
 static mDoExt_bckAnm* g_floatAnm = nullptr;
 
-// Índices dos ossos (joints)
 static u16 g_headJointIdx = 0xFFFF;
 static u16 g_weaponLJointIdx = 0xFFFF;
 static u16 g_weaponRJointIdx = 0xFFFF;
@@ -73,20 +65,45 @@ static u16 findJointIndex(J3DModelData* modelData, const char* jointName) {
 static bool initSusanooResources() {
     if (g_susanooModel != nullptr) return true;
 
-    // 1. Carrega Object/Susanoo.arc direto de dentro do pacote .dusk na memória
+    // 1. Procura o .arc em qualquer variação de maiúscula/minúscula dentro de res/ do .dusk
     if (g_arcBuffer.data == nullptr) {
-        ModResult res = svc_resource->load(mod_ctx, ARC_BUNDLE_PATH, &g_arcBuffer);
-        if (res != MOD_OK || g_arcBuffer.data == nullptr) {
+        const char* candidates[] = {
+            "Object/Susanoo.arc",
+            "object/Susanoo.arc",
+            "Object/susanoo.arc",
+            "object/susanoo.arc",
+            "Susanoo.arc",
+            "susanoo.arc"
+        };
+
+        const char* foundPath = nullptr;
+        for (const char* path : candidates) {
+            if (svc_resource->file_exists(mod_ctx, path)) {
+                foundPath = path;
+                break;
+            }
+        }
+
+        if (!foundPath) {
             if (!g_loggedError) {
-                mods::log::error("Susanoo ERRO: Nao encontrou res/Object/Susanoo.arc dentro do .dusk! (res={})", (int)res);
+                mods::log::error("Susanoo ERRO: Nenhum Susanoo.arc encontrado dentro de res/ no .dusk!");
                 g_loggedError = true;
             }
             return false;
         }
-        mods::log::info("Susanoo: Arquivo Susanoo.arc carregado ({} bytes)!", g_arcBuffer.size);
+
+        ModResult res = svc_resource->load(mod_ctx, foundPath, &g_arcBuffer);
+        if (res != MOD_OK || g_arcBuffer.data == nullptr) {
+            if (!g_loggedError) {
+                mods::log::error("Susanoo ERRO: Falha ao ler {} (res={})", foundPath, (int)res);
+                g_loggedError = true;
+            }
+            return false;
+        }
+        mods::log::info("Susanoo: Arquivo {} carregado ({} bytes)!", foundPath, g_arcBuffer.size);
     }
 
-    // 2. Monta o arquivo .arc na memória usando JKRHeap::getCurrentHeap()
+    // 2. Monta o arquivo .arc na memória
     if (g_memArchive == nullptr) {
         g_memArchive = JKRArchive::mount(
             g_arcBuffer.data, JKRHeap::getCurrentHeap(), JKRArchive::MOUNT_DIRECTION_HEAD);
@@ -185,13 +202,11 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
         return;
     }
 
-    // 1. Roda a animação parado no ar (parnoar.bck)
     if (g_floatAnm) {
         g_floatAnm->play();
         g_floatAnm->entry(g_susanooModel->getModelData());
     }
 
-    // 2. Posiciona e escala o Susanoo em 7x o tamanho do Link
     cXyz scale(SUSANOO_SCALE, SUSANOO_SCALE, SUSANOO_SCALE);
     g_susanooModel->setBaseScale(scale);
 
@@ -201,7 +216,6 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
 
     g_susanooModel->calc();
 
-    // 3. Fixa o Link no osso da cabeça ("head")
     if (g_headJointIdx != 0xFFFF) {
         MtxP headMtx = g_susanooModel->getAnmMtx(g_headJointIdx);
         cXyz headPos(headMtx[0][3], headMtx[1][3], headMtx[2][3]);
@@ -213,7 +227,6 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
         }
     }
 
-    // 4. Prende a espada esquerda no osso "weaponL"
     if (g_weaponLJointIdx != 0xFFFF && g_swordLeftModel) {
         MtxP leftHandMtx = g_susanooModel->getAnmMtx(g_weaponLJointIdx);
         g_swordLeftModel->setBaseScale(scale);
@@ -221,7 +234,6 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
         g_swordLeftModel->calc();
     }
 
-    // 5. Prende a espada direita no osso "weaponR"
     if (g_weaponRJointIdx != 0xFFFF && g_swordRightModel) {
         MtxP rightHandMtx = g_susanooModel->getAnmMtx(g_weaponRJointIdx);
         g_swordRightModel->setBaseScale(scale);
@@ -279,10 +291,10 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
         g_memArchive->unmount();
         g_memArchive = nullptr;
     }
-    if (g_arcBuffer.data != nullptr) {
-        svc_resource->free(mod_ctx, &g_arcBuffer);
-    }
-    g_resLoaded = false;
-    return MOD_OK;
+if (g_arcBuffer.data != nullptr) {
+svc_resource->free(mod_ctx, &g_arcBuffer);
+}
+g_resLoaded = false;
+return MOD_OK;
 }
 }

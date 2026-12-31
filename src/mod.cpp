@@ -17,7 +17,7 @@ DEFINE_MOD();
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
 
-// Hooks nas funções de atualização e renderização do Link (usando & para métodos de classe)
+// Hooks nas funções de atualização e renderização do Link
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
@@ -30,9 +30,13 @@ static const char* FLOAT_BCK = "parnoar.bck";
 // Escala 7x conforme solicitado
 static const float SUSANOO_SCALE = 7.0f;
 
+// 0,75 segundos a 30 FPS = 23 frames
+static const int HOLD_A_FRAMES_REQUIRED = 23;
+
 // Estado do Susanoo
 static bool g_susanooActive = false;
-static int g_toggleCooldown = 0;
+static int g_holdACounter = 0;
+static bool g_toggledThisHold = false;
 static bool g_resLoaded = false;
 
 static J3DModel* g_susanooModel = nullptr;
@@ -92,31 +96,28 @@ static bool initSusanooResources() {
     return true;
 }
 
-// Funções HookPostFn retornam void
 static void on_link_execute_post(ModContext*, void* args, void*, void*) {
     daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
     if (!link) return;
 
-    if (g_toggleCooldown > 0) {
-        g_toggleCooldown--;
-    }
+    // Verifica se o botão A está sendo segurado
+    bool holdingA = (mDoCPd_c::getHold(PAD_1) & PAD_BUTTON_A) != 0;
 
-    u32 allButtons = mDoCPd_c::getHold(PAD_1) | mDoCPd_c::getTrig(PAD_1);
-
-    // RT no controle de Xbox corresponde a PAD_TRIGGER_R (botão R do GameCube)
-        bool holdingRT = (allButtons & PAD_TRIGGER_R) != 0;
-
-    // C-Esquerdo no controle de GameCube corresponde ao analógico C (SubStick) inclinado para a esquerda
-    bool pressedCLeft = (mDoCPd_c::getSubStickX(PAD_1) < -0.5f);
-
-    if (holdingRT && pressedCLeft && g_toggleCooldown == 0) {
-        g_susanooActive = !g_susanooActive;
-        g_toggleCooldown = 30;
-        if (g_susanooActive) {
-            mods::log::info("Susanoo ATIVADO");
-        } else {
-            mods::log::info("Susanoo DESATIVADO");
+    if (holdingA) {
+        g_holdACounter++;
+        if (g_holdACounter >= HOLD_A_FRAMES_REQUIRED && !g_toggledThisHold) {
+            g_susanooActive = !g_susanooActive;
+            g_toggledThisHold = true;
+            if (g_susanooActive) {
+                mods::log::info("Susanoo ATIVADO");
+            } else {
+                mods::log::info("Susanoo DESATIVADO");
+            }
         }
+    } else {
+        // Reseta o contador quando solta o botão A
+        g_holdACounter = 0;
+        g_toggledThisHold = false;
     }
 
     if (!g_susanooActive) {

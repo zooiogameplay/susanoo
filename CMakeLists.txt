@@ -37,7 +37,7 @@ add_mod(susanoo
     FEATURES game fmt
     SOURCES src/mod.cpp
     MOD_JSON ${CMAKE_CURRENT_BINARY_DIR}/mod.json
-    RES_DIR res
+    RES_DIR overlay
 )
 
 target_include_directories(susanoo PRIVATE

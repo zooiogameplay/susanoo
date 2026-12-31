@@ -9,8 +9,8 @@
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_mtx.h"
 #include "m_Do/m_Do_controller_pad.h"
+#include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JKernel/JKRArchive.h"
-#include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
@@ -86,13 +86,13 @@ static bool initSusanooResources() {
         mods::log::info("Susanoo: Arquivo Susanoo.arc carregado ({} bytes)!", g_arcBuffer.size);
     }
 
-    // 2. Monta o arquivo .arc na memória usando JKRArchive::mount
+    // 2. Monta o arquivo .arc na memória usando JKRHeap::getCurrentHeap()
     if (g_memArchive == nullptr) {
         g_memArchive = JKRArchive::mount(
-            g_arcBuffer.data, mDoExt_getGameHeap(), JKRArchive::MOUNT_DIRECTION_HEAD);
+            g_arcBuffer.data, JKRHeap::getCurrentHeap(), JKRArchive::MOUNT_DIRECTION_HEAD);
         if (g_memArchive == nullptr) {
             if (!g_loggedError) {
-                mods::log::error("Susanoo ERRO: Falha ao montar JKRArchive (verifique se o .arc nao esta corrompido ou comprimido com Yaz0)!");
+                mods::log::error("Susanoo ERRO: Falha ao montar JKRArchive!");
                 g_loggedError = true;
             }
             return false;
@@ -283,6 +283,5 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
         svc_resource->free(mod_ctx, &g_arcBuffer);
     }
     g_resLoaded = false;
-return MOD_OK;
-}
+    return MOD_OK;
 }

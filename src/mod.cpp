@@ -21,7 +21,7 @@ IMPORT_SERVICE(HookService, svc_hook);
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
-// Nomes exatos dos arquivos dentro de res/Object/Susanoo.arc
+// Nomes exatos dos arquivos dentro de Object/Susanoo.arc
 static const char* ARC_NAME = "Susanoo";
 static const char* SUSANOO_BMD = "susanoo.bmd";
 static const char* SWORD_BMD = "al_swm.bmd";
@@ -39,6 +39,10 @@ static int g_holdACounter = 0;
 static bool g_toggledThisHold = false;
 static bool g_resLoaded = false;
 static bool g_loggedError = false;
+static int g_loadTimer = 0;
+
+// Estrutura de fase obrigatória para o gerenciador de recursos do Twilight Princess
+static request_of_phase_process_class g_arcPhase = {};
 
 static J3DModel* g_susanooModel = nullptr;
 static J3DModel* g_swordLeftModel = nullptr;
@@ -64,10 +68,11 @@ static u16 findJointIndex(J3DModelData* modelData, const char* jointName) {
 static bool initSusanooResources() {
     if (g_susanooModel != nullptr) return true;
 
-    int phase = dComIfG_setObjectRes(ARC_NAME, (u8)0, nullptr);
+    int phase = dComIfG_setObjectRes(ARC_NAME, (u8)0, &g_arcPhase);
     if (phase != cPhs_COMPLEATE_e) {
-        if (phase == cPhs_ERROR_e && !g_loggedError) {
-            mods::log::error("Susanoo ERRO: Nao foi possivel encontrar Object/Susanoo.arc!");
+        g_loadTimer++;
+        if ((phase == cPhs_ERROR_e || g_loadTimer == 60) && !g_loggedError) {
+            mods::log::error("Susanoo ERRO: Nao achou res/Object/Susanoo.arc! (phase={})", phase);
             g_loggedError = true;
         }
         return false;
@@ -79,9 +84,9 @@ static bool initSusanooResources() {
 
     if (!susanooData || !swordData || !bckData) {
         if (!g_loggedError) {
-            if (!susanooData) mods::log::error("Susanoo ERRO: susanoo.bmd nao encontrado no .arc!");
-            if (!swordData) mods::log::error("Susanoo ERRO: al_swm.bmd nao encontrado no .arc!");
-            if (!bckData) mods::log::error("Susanoo ERRO: parnoar.bck nao encontrado no .arc!");
+            if (!susanooData) mods::log::error("Susanoo ERRO: susanoo.bmd nao encontrado dentro do Susanoo.arc!");
+            if (!swordData) mods::log::error("Susanoo ERRO: al_swm.bmd nao encontrado dentro do Susanoo.arc!");
+            if (!bckData) mods::log::error("Susanoo ERRO: parnoar.bck nao encontrado dentro do Susanoo.arc!");
             g_loggedError = true;
         }
         return false;
@@ -115,13 +120,9 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
     daAlink_c* link = mods::arg_ref<daAlink_c*>(args, 0);
     if (!link) return;
 
-    // Verifica o botão A em qualquer porta de controle ativa ou no estado do Link
     bool holdingA = ((mDoCPd_c::getHold(PAD_1) | mDoCPd_c::getHold(PAD_2)) & PAD_BUTTON_A) != 0;
 
     if (holdingA) {
-        if (g_holdACounter == 1) {
-            mods::log::info("Susanoo: Segurando botao A...");
-        }
         if (g_holdACounter < HOLD_A_FRAMES_REQUIRED) {
             g_holdACounter++;
         }
@@ -129,6 +130,7 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
             g_susanooActive = !g_susanooActive;
             g_toggledThisHold = true;
             g_loggedError = false;
+            g_loadTimer = 0;
             if (g_susanooActive) {
                 mods::log::info("Susanoo: ATIVADO! Carregando arquivos...");
             } else {

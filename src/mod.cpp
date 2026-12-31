@@ -285,3 +285,4 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
     g_resLoaded = false;
     return MOD_OK;
 }
+}

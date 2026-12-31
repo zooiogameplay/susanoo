@@ -30,8 +30,8 @@ static const char* FLOAT_BCK = "parnoar.bck";
 // Escala 7x conforme solicitado
 static const float SUSANOO_SCALE = 7.0f;
 
-// 0,75 segundos a 30 FPS = 23 frames
-static const int HOLD_A_FRAMES_REQUIRED = 23;
+// 2 segundos a 30 FPS = 60 frames
+static const int HOLD_A_FRAMES_REQUIRED = 60;
 
 // Estado do Susanoo
 static bool g_susanooActive = false;
@@ -104,7 +104,10 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
     bool holdingA = (mDoCPd_c::getHold(PAD_1) & PAD_BUTTON_A) != 0;
 
     if (holdingA) {
-        g_holdACounter++;
+        if (g_holdACounter < HOLD_A_FRAMES_REQUIRED) {
+            g_holdACounter++;
+        }
+        // Quando atinge 2 segundos (60 frames), ativa/desativa uma única vez e mantém o estado
         if (g_holdACounter >= HOLD_A_FRAMES_REQUIRED && !g_toggledThisHold) {
             g_susanooActive = !g_susanooActive;
             g_toggledThisHold = true;
@@ -115,7 +118,7 @@ static void on_link_execute_post(ModContext*, void* args, void*, void*) {
             }
         }
     } else {
-        // Reseta o contador quando solta o botão A
+        // Ao soltar o botão A, libera para poder ativar/desativar na próxima vez que segurar por 2s
         g_holdACounter = 0;
         g_toggledThisHold = false;
     }
@@ -220,3 +223,4 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
     return MOD_OK;
 }
 }
+
